@@ -1,9 +1,9 @@
 import browser from 'webextension-polyfill';
 import { ensureReady, setupTabListeners, resetTimersForNewSession, markSessionLive } from './tab-tracker';
-import { startTimer, onAlarmFired, setupNotificationListener } from './timer-manager';
+import { startTimer, onAlarmFired } from './timer-manager';
 import { setupMessageListener } from './messaging';
 import { setupContextMenuListeners, createContextMenuItems, toggleLockForTab } from './context-menu';
-import { syncBadge } from './graveyard';
+import { syncBadge, setupNotificationListener } from './graveyard';
 import { setupHistorySyncListener } from './history-sync';
 import { isRestrictedUrl } from '../shared/pure';
 

@@ -3,6 +3,7 @@ import type { GraveyardEntry } from '../shared/types';
 import { addToGraveyard, getGraveyard, getSettings, setGraveyard, removeFromGraveyard, clearGraveyard as storageClearGraveyard } from '../shared/storage';
 import { stripAgingPrefix, extractDomain, expireGraveyardEntries } from '../shared/pure';
 import { BLINK_CLOSING_TEXT } from '../shared/constants';
+import { msg } from '../shared/i18n';
 import { isPaused, ensureReady } from './tab-tracker';
 
 let idCounter = 0;
@@ -38,6 +39,23 @@ export async function buryTab(
   return entry;
 }
 
+/**
+ * Save an expired or manually stashed tab to the graveyard, close it, and offer
+ * restore in the close notification. Both the aging loop and the popup's "+"
+ * go through here so a manual stash behaves exactly like an expiry.
+ */
+export async function closeTabIntoGraveyard(
+  tab: browser.Tabs.Tab,
+  maxSize: number,
+  cachedCleanTitle?: string,
+): Promise<GraveyardEntry> {
+  if (tab.id === undefined) throw new Error('Tab has no id');
+  const entry = await buryTab(tab, maxSize, cachedCleanTitle);
+  await browser.tabs.remove(tab.id);
+  showCloseNotification(tab, entry.id);
+  return entry;
+}
+
 export async function restoreTab(url: string): Promise<void> {
   const parsed = new URL(url);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -46,7 +64,7 @@ export async function restoreTab(url: string): Promise<void> {
   await browser.tabs.create({ url, active: true });
 }
 
-/** Stash the caller's tab into the graveyard without closing it. */
+/** Stash the caller's tab into the graveyard and close it. */
 export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: string }> {
   await ensureReady();
   const tab = await browser.tabs.get(tabId).catch(() => null);
@@ -55,23 +73,14 @@ export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: st
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
     return { ok: false, error: 'Only http(s) tabs can be stashed' };
   }
-  const settings = await getSettings();
-  const title = stripAgingPrefix(tab.title || 'Untitled');
-  const entry: GraveyardEntry = {
-    id: generateId(),
-    url: tab.url,
-    title: title === BLINK_CLOSING_TEXT ? extractDomain(tab.url) || 'Untitled' : title,
-    faviconUrl: tab.favIconUrl || '',
-    closedAt: Date.now(),
-    domain: extractDomain(tab.url),
-  };
-  if ((await getGraveyard()).some((e) => e.url === entry.url)) {
+  if ((await getGraveyard()).some((e) => e.url === tab.url)) {
     return { ok: false, error: 'Already stashed' };
   }
-  const graveyard = await addToGraveyard(entry, settings.graveyardMaxSize);
-  await updateBadge(graveyard.length);
+  const settings = await getSettings();
+  await closeTabIntoGraveyard(tab, settings.graveyardMaxSize);
   return { ok: true };
 }
+
 export async function removeEntry(id: string): Promise<void> {
   const graveyard = await removeFromGraveyard(id);
   await updateBadge(graveyard.length);
@@ -108,6 +117,53 @@ export async function syncBadge(): Promise<void> {
     await updateBadge(graveyard.length);
   } catch {
     // Cosmetic only — never break callers on storage/badge failure.
+  }
+}
+
+const NOTIF_PREFIX = 'aging-tabs-closed-';
+
+function showCloseNotification(tab: browser.Tabs.Tab, entryId: string): void {
+  const notifId = NOTIF_PREFIX + entryId;
+  const title = tab.title || 'Untitled';
+  const domain = extractDomain(tab.url);
+
+  browser.notifications.create(notifId, {
+    type: 'basic',
+    iconUrl: browser.runtime.getURL('icons/icon-128.png'),
+    title: msg('notifTabClosed'),
+    message: domain ? `${title} (${domain})` : title,
+  }).catch((err: unknown) => {
+    console.warn('[Aging Tabs] Notification failed:', err);
+  });
+
+  // Chrome clamps alarm delays to a 30s minimum in release builds, so 0.5 is the
+  // smallest honored value. Serves as fallback if SW dies before setTimeout fires.
+  const clearAlarmName = `clear-notif-${notifId}`;
+  browser.alarms.create(clearAlarmName, { delayInMinutes: 0.5 });
+
+  setTimeout(() => {
+    browser.notifications.clear(notifId).catch(() => {});
+    browser.alarms.clear(clearAlarmName).catch(() => {});
+  }, 8000);
+}
+
+export function setupNotificationListener(): void {
+  try {
+    if (!browser.notifications?.onClicked) return;
+    browser.notifications.onClicked.addListener(async (notifId: string) => {
+      if (!notifId.startsWith(NOTIF_PREFIX)) return;
+      const entryId = notifId.slice(NOTIF_PREFIX.length);
+
+      const graveyard = await getGraveyard();
+      const entry = graveyard.find(e => e.id === entryId);
+      if (entry) {
+        await restoreTab(entry.url);
+        await removeEntry(entry.id);
+      }
+      browser.notifications.clear(notifId).catch(() => {});
+    });
+  } catch {
+    // notifications may not be available
   }
 }
 

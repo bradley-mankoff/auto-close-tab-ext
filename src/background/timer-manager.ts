@@ -1,9 +1,8 @@
 import browser from 'webextension-polyfill';
 import type { AgingStage, BgToContentMsg, Settings } from '../shared/types';
 import { ALARM_NAME, CHECK_INTERVAL_SECONDS, MAX_STAGE } from '../shared/constants';
-import { computeAgingStage, extractDomain, stripAgingPrefix } from '../shared/pure';
-import { msg } from '../shared/i18n';
-import { getSettings, getGraveyard, getLockedTabs } from '../shared/storage';
+import { computeAgingStage, stripAgingPrefix } from '../shared/pure';
+import { getSettings, getLockedTabs } from '../shared/storage';
 import {
   ensureReady,
   getAllTrackedTabIds,
@@ -17,7 +16,7 @@ import {
   getVisitedTabIds,
 } from './tab-tracker';
 import { buildImmunityContext, isImmune } from './immunity';
-import { buryTab, restoreTab, removeEntry, pruneExpiredEntries } from './graveyard';
+import { closeTabIntoGraveyard, pruneExpiredEntries } from './graveyard';
 
 // Cache clean titles for tabs before stage-4 blink replaces them with
 // "Closing soon...". Updated each alarm tick for tabs at stages 0-3.
@@ -253,10 +252,8 @@ async function applyAging(
           if (tab.discarded) continue;
           await browser.tabs.discard(tabId);
         } else {
-          const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
-          await browser.tabs.remove(tabId);
+          await closeTabIntoGraveyard(tab, settings.graveyardMaxSize, cachedTitle);
           floor.noteClosed(tab);
-          showCloseNotification(tab, entry.id);
         }
         clearCachedTitle(tabId);
       } catch {
@@ -353,49 +350,3 @@ function sendAgingUpdate(
   browser.tabs.sendMessage(tabId, message).catch(() => {});
 }
 
-const NOTIF_PREFIX = 'aging-tabs-closed-';
-
-function showCloseNotification(tab: browser.Tabs.Tab, entryId: string): void {
-  const notifId = NOTIF_PREFIX + entryId;
-  const title = tab.title || 'Untitled';
-  const domain = extractDomain(tab.url);
-
-  browser.notifications.create(notifId, {
-    type: 'basic',
-    iconUrl: browser.runtime.getURL('icons/icon-128.png'),
-    title: msg('notifTabClosed'),
-    message: domain ? `${title} (${domain})` : title,
-  }).catch((err: unknown) => {
-    console.warn('[Aging Tabs] Notification failed:', err);
-  });
-
-  // Chrome clamps alarm delays to a 30s minimum in release builds, so 0.5 is the
-  // smallest honored value. Serves as fallback if SW dies before setTimeout fires.
-  const clearAlarmName = `clear-notif-${notifId}`;
-  browser.alarms.create(clearAlarmName, { delayInMinutes: 0.5 });
-
-  setTimeout(() => {
-    browser.notifications.clear(notifId).catch(() => {});
-    browser.alarms.clear(clearAlarmName).catch(() => {});
-  }, 8000);
-}
-
-export function setupNotificationListener(): void {
-  try {
-    if (!browser.notifications?.onClicked) return;
-    browser.notifications.onClicked.addListener(async (notifId: string) => {
-      if (!notifId.startsWith(NOTIF_PREFIX)) return;
-      const entryId = notifId.slice(NOTIF_PREFIX.length);
-
-      const graveyard = await getGraveyard();
-      const entry = graveyard.find(e => e.id === entryId);
-      if (entry) {
-        await restoreTab(entry.url);
-        await removeEntry(entry.id);
-      }
-      browser.notifications.clear(notifId).catch(() => {});
-    });
-  } catch {
-    // notifications may not be available
-  }
-}
