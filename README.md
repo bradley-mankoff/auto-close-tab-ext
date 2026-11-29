@@ -2,6 +2,10 @@
 
 Browser extension that auto-closes inactive tabs with visual aging feedback. Inspired by the original Aging Tabs (Dao Gottwald, ~2008) that died with Firefox 57.
 
+## About this fork
+
+All credit for the original work goes to [ndokutovich](https://github.com/ndokutovich/auto-close-tab-ext), from whose repo this is forked. On top of upstream v1.5.0 this fork carries a hardening pass: validated and bounded settings (no crafted value survives `sanitizeSettings`), a tougher graveyard and background messaging path, options/popup UI polish, a new "Stash current tab" string (English and Russian), and a stricter privacy policy (favicon re-fetch refuses redirects outright).
+
 ## The Problem
 
 Growing tab count causes decision paralysis — you keep tabs open "just in case" and never close them. Hard auto-close loses information. Aging Tabs solves both: tabs visually fade as they age, then close with a safety net.

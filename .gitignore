@@ -22,3 +22,4 @@ build/
 *.ipa
 *.dSYM
 *.dSYM.zip
+.beads.gate.lock
