@@ -11,10 +11,10 @@ xcodebuild -project "safari-ext/Aging tabs/Aging tabs.xcodeproj" \
   CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=H5XH69YNZM CODE_SIGN_IDENTITY="Apple Development" \
   2>/dev/null | grep -E "BUILD (SUCCEEDED|FAILED)|error:" || true
 
-APP="$(echo ~/Library/Developer/Xcode/DerivedData/Aging_tabs-*/Build/Products/Debug/Aging\ tabs.app)"
+APP=$(ls -d ~/Library/Developer/Xcode/DerivedData/Aging_tabs-*/Build/Products/Debug/Aging\ tabs.app)
 mkdir -p ~/Applications
 rm -rf ~/Applications/Aging\ tabs.app
-cp -R $APP ~/Applications/
+cp -R "$APP" ~/Applications/
 
 echo "Installed to ~/Applications/Aging tabs.app — launching to register with Safari."
 open ~/Applications/Aging\ tabs.app
