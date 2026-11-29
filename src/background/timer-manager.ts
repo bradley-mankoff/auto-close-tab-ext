@@ -237,7 +237,7 @@ async function applyAging(
         if (floor.countFor(tab) <= settings.minTabCount) continue;
 
         // Re-check against live tracker state: an await earlier in this loop
-        // (a previous buryTab/remove) may have yielded long enough for the user
+        // (a previous close/remove) may have yielded long enough for the user
         // to activate this queued tab, which resets its timer. Closing it on
         // the stale snapshot would kill a tab the user just returned to.
         const la = getLastAccessed(tabId);

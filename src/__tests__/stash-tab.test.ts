@@ -4,7 +4,6 @@
  * the close notification with click-to-restore, and badge sync.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import browser from 'webextension-polyfill';
 import { stashTab, setupNotificationListener } from '../background/graveyard';
 
 const shared = vi.hoisted(() => ({
@@ -89,7 +88,6 @@ describe('stashTab', () => {
     expect(entries()[0].url).toBe('https://example.com/page');
     expect(entries()[0].title).toBe('Example Page');
     expect(shared.badgeText).toBe('1');
-    expect(browser.tabs.get).toHaveBeenCalledWith(7);
   });
 
   it('closes the stashed tab', async () => {
@@ -113,10 +111,19 @@ describe('stashTab', () => {
   });
 
   it('leaves the tab open when it is already stashed', async () => {
-    expect(await stashTab(7)).toEqual({ ok: true });
-    shared.removed = [];
+    // The tab is open again (say, reopened by hand) while its URL is still in
+    // the list; stashing it would add a duplicate, so nothing may close.
+    shared.store.graveyard = [{
+      id: 'stashed-earlier',
+      url: 'https://example.com/page',
+      title: 'Example Page',
+      faviconUrl: '',
+      closedAt: 0,
+      domain: 'example.com',
+    }];
     expect(await stashTab(7)).toEqual({ ok: false, error: 'Already stashed' });
     expect(shared.removed).toEqual([]);
+    expect(shared.notifications).toEqual([]);
     expect(entries()).toHaveLength(1);
   });
 

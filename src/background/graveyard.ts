@@ -12,7 +12,7 @@ function generateId(): string {
   return `${Date.now()}-${++idCounter}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export async function buryTab(
+async function buryTab(
   tab: browser.Tabs.Tab,
   maxSize: number,
   cachedCleanTitle?: string,
@@ -52,7 +52,7 @@ export async function closeTabIntoGraveyard(
   if (tab.id === undefined) throw new Error('Tab has no id');
   const entry = await buryTab(tab, maxSize, cachedCleanTitle);
   await browser.tabs.remove(tab.id);
-  showCloseNotification(tab, entry.id);
+  showCloseNotification(entry);
   return entry;
 }
 
@@ -122,16 +122,17 @@ export async function syncBadge(): Promise<void> {
 
 const NOTIF_PREFIX = 'aging-tabs-closed-';
 
-function showCloseNotification(tab: browser.Tabs.Tab, entryId: string): void {
-  const notifId = NOTIF_PREFIX + entryId;
-  const title = tab.title || 'Untitled';
-  const domain = extractDomain(tab.url);
+// Name the tab from the graveyard entry, not the live tab: buryTab already
+// stripped the aging prefix and preferred the cached clean title, so the
+// notification cannot disagree with the row it offers to restore.
+function showCloseNotification(entry: GraveyardEntry): void {
+  const notifId = NOTIF_PREFIX + entry.id;
 
   browser.notifications.create(notifId, {
     type: 'basic',
     iconUrl: browser.runtime.getURL('icons/icon-128.png'),
     title: msg('notifTabClosed'),
-    message: domain ? `${title} (${domain})` : title,
+    message: entry.domain ? `${entry.title} (${entry.domain})` : entry.title,
   }).catch((err: unknown) => {
     console.warn('[Aging Tabs] Notification failed:', err);
   });
