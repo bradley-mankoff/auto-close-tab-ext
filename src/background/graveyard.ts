@@ -1,6 +1,6 @@
 import browser from 'webextension-polyfill';
 import type { GraveyardEntry } from '../shared/types';
-import { addToGraveyard, getGraveyard, setGraveyard, removeFromGraveyard, clearGraveyard as storageClearGraveyard } from '../shared/storage';
+import { addToGraveyard, getGraveyard, getSettings, setGraveyard, removeFromGraveyard, clearGraveyard as storageClearGraveyard } from '../shared/storage';
 import { stripAgingPrefix, extractDomain, expireGraveyardEntries } from '../shared/pure';
 import { BLINK_CLOSING_TEXT } from '../shared/constants';
 import { isPaused, ensureReady } from './tab-tracker';
@@ -46,6 +46,32 @@ export async function restoreTab(url: string): Promise<void> {
   await browser.tabs.create({ url, active: true });
 }
 
+/** Stash the caller's tab into the graveyard without closing it. */
+export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: string }> {
+  await ensureReady();
+  const tab = await browser.tabs.get(tabId).catch(() => null);
+  if (!tab?.url) return { ok: false, error: 'No such tab' };
+  const parsed = (() => { try { return new URL(tab.url!); } catch { return null; } })();
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+    return { ok: false, error: 'Only http(s) tabs can be stashed' };
+  }
+  const settings = await getSettings();
+  const title = stripAgingPrefix(tab.title || 'Untitled');
+  const entry: GraveyardEntry = {
+    id: generateId(),
+    url: tab.url,
+    title: title === BLINK_CLOSING_TEXT ? extractDomain(tab.url) || 'Untitled' : title,
+    faviconUrl: tab.favIconUrl || '',
+    closedAt: Date.now(),
+    domain: extractDomain(tab.url),
+  };
+  if ((await getGraveyard()).some((e) => e.url === entry.url)) {
+    return { ok: false, error: 'Already stashed' };
+  }
+  const graveyard = await addToGraveyard(entry, settings.graveyardMaxSize);
+  await updateBadge(graveyard.length);
+  return { ok: true };
+}
 export async function removeEntry(id: string): Promise<void> {
   const graveyard = await removeFromGraveyard(id);
   await updateBadge(graveyard.length);
@@ -77,24 +103,35 @@ export async function pruneExpiredEntries(maxAgeDays: number): Promise<void> {
 }
 
 export async function syncBadge(): Promise<void> {
-  const graveyard = await getGraveyard();
-  await updateBadge(graveyard.length);
+  try {
+    const graveyard = await getGraveyard();
+    await updateBadge(graveyard.length);
+  } catch {
+    // Cosmetic only — never break callers on storage/badge failure.
+  }
 }
 
 async function updateBadge(count: number): Promise<void> {
-  // Ensure pause state is hydrated — badge updates can fire before the alarm
-  // handler calls ensureReady() (e.g., removeEntry from notification click).
-  await ensureReady();
-  // Pause indicator takes precedence over graveyard count — it's actionable
-  // state the user needs to see immediately.
-  if (isPaused()) {
-    await browser.action.setBadgeText({ text: '\u2016' }); // ‖ double vertical line
-    await browser.action.setBadgeBackgroundColor({ color: '#f59e0b' }); // amber
-    return;
-  }
-  const text = count > 0 ? String(count) : '';
-  await browser.action.setBadgeText({ text });
-  if (count > 0) {
-    await browser.action.setBadgeBackgroundColor({ color: '#6b7280' });
+  // Badge is cosmetic: a badge failure must never break bury/remove/clear.
+  // A cold Safari background can reject action calls; the next GET_GRAVEYARD
+  // (popup open) re-heals the badge, so swallowing here is safe.
+  try {
+    // Ensure pause state is hydrated — badge updates can fire before the alarm
+    // handler calls ensureReady() (e.g., removeEntry from notification click).
+    await ensureReady();
+    // Pause indicator takes precedence over graveyard count — it's actionable
+    // state the user needs to see immediately.
+    if (isPaused()) {
+      await browser.action.setBadgeText({ text: '‖' }); // ‖ double vertical line
+      await browser.action.setBadgeBackgroundColor({ color: '#f59e0b' }); // amber
+      return;
+    }
+    const text = count > 0 ? String(count) : '';
+    await browser.action.setBadgeText({ text });
+    if (count > 0) {
+      await browser.action.setBadgeBackgroundColor({ color: '#6b7280' });
+    }
+  } catch {
+    // Ignore — healed on next popup open.
   }
 }

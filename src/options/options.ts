@@ -197,7 +197,13 @@ async function loadGraveyard(): Promise<void> {
     graveyardListEl.removeChild(graveyardListEl.firstChild);
   }
 
-  if (entries.length === 0) return;
+  if (entries.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = msg('noClosedTabs');
+    graveyardListEl.appendChild(empty);
+    return;
+  }
 
   const fragment = document.createDocumentFragment();
   for (const entry of entries) {
@@ -229,14 +235,15 @@ async function exportData(): Promise<void> {
 async function importDataFromFile(file: File): Promise<void> {
   const text = await file.text();
   try {
-    await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: text });
+    const res = await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: text }) as { ok?: boolean; error?: string } | undefined;
+    if (res && res.ok === false) throw new Error(res.error || 'Invalid data');
     await loadSettings();
     await loadGraveyard();
     saveStatusEl.textContent = msg('statusImported');
-    setTimeout(() => { saveStatusEl.textContent = ''; }, 2000);
-  } catch {
-    saveStatusEl.textContent = msg('statusImportFailed');
-    setTimeout(() => { saveStatusEl.textContent = ''; }, 3000);
+    setTimeout(() => { if (saveStatusEl.textContent === msg('statusImported')) saveStatusEl.textContent = ''; }, 2000);
+  } catch (err) {
+    const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+    saveStatusEl.textContent = `${msg('statusImportFailed')}${reason}`;
   }
 }
 

@@ -17,6 +17,7 @@ export function msg(key: string, ...substitutions: string[]): string {
  * - data-i18n="key" → textContent
  * - data-i18n-placeholder="key" → placeholder attribute
  * - data-i18n-title="key" → title attribute
+ * - data-i18n-aria-label="key" → aria-label attribute
  */
 /**
  * Localized relative time formatting.
@@ -34,6 +35,7 @@ export function formatTimeI18n(timestamp: number): string {
 }
 
 export function applyI18n(): void {
+  document.documentElement.lang = browser.i18n.getUILanguage?.() || document.documentElement.lang || 'en';
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
     const key = el.dataset.i18n!;
     el.textContent = msg(key);
@@ -43,5 +45,8 @@ export function applyI18n(): void {
   }
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
     el.title = msg(el.dataset.i18nTitle!);
+  }
+  for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-aria-label]')) {
+    el.setAttribute('aria-label', msg(el.dataset.i18nAriaLabel!));
   }
 }

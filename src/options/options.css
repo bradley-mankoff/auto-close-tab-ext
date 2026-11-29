@@ -37,17 +37,17 @@
     --border: #27272a;
     --text: #e4e4e7;
     --text-heading: #fafafa;
-    --text-muted: #71717a;
-    --text-faint: #52525b;
+    --text-muted: #a1a1aa;
+    --text-faint: #8e8e96;
     --input-bg: #27272a;
     --input-border: #3f3f46;
-    --input-focus: #52525b;
+    --input-focus: #71717a;
     --toggle-bg: #3f3f46;
     --toggle-knob: #fafafa;
     --toggle-active: #3b82f6;
     --btn-primary: #3b82f6;
     --btn-primary-hover: #2563eb;
-    --danger: #ef4444;
+    --danger: #f87171;
     --success: #22c55e;
     --scrollbar: #3f3f46;
   }
@@ -284,6 +284,11 @@ textarea:focus {
   background: var(--bg-hover);
 }
 
+.graveyard-item:focus-visible {
+  outline: 2px solid var(--input-focus);
+  outline-offset: 1px;
+}
+
 .graveyard-item .favicon {
   width: 16px;
   height: 16px;
@@ -346,6 +351,37 @@ textarea:focus {
 .btn-danger:hover {
   color: var(--danger);
   border-color: var(--danger);
+}
+
+/* Keyboard focus must always be visible (WCAG 2.4.7) */
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.btn-danger:focus-visible,
+.btn-file:focus-within,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--btn-primary);
+  outline-offset: 2px;
+}
+
+/* Disabled toggles/inputs must not look interactive */
+input:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Screen-reader-only: keeps the file input focusable without visual layout */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .save-bar {

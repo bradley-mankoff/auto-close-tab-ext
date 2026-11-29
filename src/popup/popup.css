@@ -30,20 +30,27 @@
     --border: #27272a;
     --text: #e4e4e7;
     --text-heading: #fafafa;
-    --text-muted: #71717a;
-    --text-faint: #52525b;
+    --text-muted: #a1a1aa;
+    --text-faint: #8e8e96;
     --input-bg: #27272a;
     --input-border: #3f3f46;
-    --input-focus: #52525b;
-    --danger: #ef4444;
+    --input-focus: #71717a;
+    --danger: #f87171;
     --badge-bg: #6b7280;
     --scrollbar: #3f3f46;
   }
 }
 
+html, body {
+  width: 640px;
+  height: 560px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
 body {
-  width: 380px;
-  max-height: 500px;
+  max-height: 560px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   font-size: 13px;
   color: var(--text);
@@ -53,7 +60,8 @@ body {
 .popup {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: 560px;
+  max-height: 560px;
 }
 
 .header {
@@ -164,18 +172,20 @@ body {
 
 .search-bar input:focus {
   border-color: var(--input-focus);
+  outline: 2px solid var(--input-focus);
+  outline-offset: 1px;
 }
 
 .graveyard-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 4px 8px;
-  max-height: 350px;
 }
 
 .graveyard-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   padding: 8px;
   border-radius: 6px;
@@ -187,34 +197,39 @@ body {
   background: var(--bg-hover);
 }
 
+.graveyard-item:focus-visible {
+  outline: 2px solid var(--input-focus);
+  outline-offset: 1px;
+}
+
 .graveyard-item .favicon {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   border-radius: 2px;
+  margin-top: 2px;
 }
 
 .graveyard-item .info {
   flex: 1;
   min-width: 0;
 }
-
 .graveyard-item .tab-title {
   display: block;
   font-size: 13px;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .graveyard-item .tab-domain {
   display: block;
   font-size: 11px;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .graveyard-item .tab-time {
@@ -222,8 +237,8 @@ body {
   color: var(--text-faint);
   flex-shrink: 0;
   white-space: nowrap;
+  margin-top: 2px;
 }
-
 .graveyard-item .btn-remove {
   background: none;
   border: none;
@@ -236,13 +251,20 @@ body {
   transition: opacity 0.15s;
 }
 
-.graveyard-item:hover .btn-remove {
+.graveyard-item:hover .btn-remove,
+.graveyard-item:focus-within .btn-remove {
   opacity: 1;
 }
 
 .graveyard-item .btn-remove:hover {
   color: var(--danger);
   background: var(--bg-hover);
+}
+
+.graveyard-item .btn-remove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--input-focus);
+  outline-offset: 1px;
 }
 
 .empty-state {
@@ -278,6 +300,28 @@ body {
 .btn-text:hover {
   color: var(--danger);
   background: var(--bg-hover);
+}
+
+/* Keyboard focus must always be visible (WCAG 2.4.7) */
+.btn-icon:focus-visible,
+.btn-text:focus-visible,
+.sort-select:focus-visible,
+.search-bar input:focus-visible {
+  outline: 2px solid var(--input-focus);
+  outline-offset: 2px;
+}
+
+/* Screen-reader-only (keeps file inputs focusable without visual layout) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* Scrollbar */

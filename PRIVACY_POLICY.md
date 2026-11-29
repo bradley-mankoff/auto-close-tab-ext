@@ -4,27 +4,25 @@
 
 ## Overview
 
-Aging Tabs is a browser extension that auto-closes inactive tabs. It operates entirely within your browser and does not collect, transmit, or share any data.
+Aging Tabs is a browser extension that auto-closes inactive tabs. It operates entirely within your browser. It collects no personal data and sends nothing to us or any third party; the only network traffic it ever emits is the favicon re-fetch described below.
 
 ## Data Collection
 
-**Aging Tabs does not collect any data.** Specifically:
+**Aging Tabs collects no personal data and reports nothing anywhere.** Specifically:
 
 - No personal information is collected
 - No browsing history is transmitted
 - No analytics or telemetry is sent
 - No cookies are set
 - No third-party services are used
-- No data is ever sent anywhere
+- No browsing data is sent to us or any third party — the only request is the favicon re-fetch below
 
 The extension makes one kind of network request: fetching a tab's own favicon
 so it can be dimmed. It happens when an aging tab's icon cannot be read back
 from the page — most often because the icon is hosted on a different origin
 (a CDN) with no CORS headers, or because the page declares no icon and the
 extension falls back to the conventional `/favicon.ico` on the page's own
-origin. The request is for the favicon's own URL; it follows redirects but
-re-checks that the final address is a public web address (it will not reach
-private or internal hosts), sends no cookies, and carries no data of ours. The
+origin. The request is for the favicon's own URL; redirects are refused outright (no second request is issued), private/internal hosts are never contacted, it sends no cookies, and carries no data of ours. The
 result is used only to redraw the icon in that tab and is never stored or
 transmitted anywhere. Turning off "Favicon dimming" stops these requests
 entirely.

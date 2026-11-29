@@ -10,7 +10,7 @@ import {
   STORAGE_KEYS, SESSION_MARKER_KEY, SESSION_CLASSIFY_GRACE_MS,
   IDLE_DETECTION_SECONDS, MAX_TIME_SHIFT_MS,
 } from '../shared/constants';
-import { clearCachedTitle } from './timer-manager';
+import { clearCachedTitle, clearAllCachedTitles } from './timer-manager';
 
 // In-memory cache, flushed to storage when dirty
 let tabTimes: Record<number, number> = {};
@@ -294,6 +294,15 @@ export function resetTimersForNewSession(freshInstall = false): Promise<void> {
       idleSince = null;
       await browser.storage.local.remove(STORAGE_KEYS.IDLE_SINCE);
     }
+    // A pause survives a restart (user intent), but its timestamp must rebase
+    // to now: otherwise unpause would charge the entire browser-closed span.
+    if (pausedSince !== null) {
+      pausedSince = now;
+      await setPausedSince(now);
+    }
+    // Tab ids are recycled across restarts — drop cached titles so an old
+    // tab's title can't attach to an unrelated new tab with the same id.
+    await clearAllCachedTitles();
     const locked = await getLockedTabs();
     if (locked.length > 0) await setLockedTabs([]);
 
@@ -436,8 +445,12 @@ export function getAllTrackedTabIds(): number[] {
 
 export async function flush(): Promise<void> {
   if (!dirty) return;
-  await Promise.all([setTabTimes(tabTimes), setTabStages(tabStages)]);
+  // Snapshot + clear before the await: mutations during the write re-set dirty
+  // so they are flushed on the next pass instead of being lost.
+  const timesSnap = { ...tabTimes };
+  const stagesSnap = { ...tabStages };
   dirty = false;
+  await Promise.all([setTabTimes(timesSnap), setTabStages(stagesSnap)]);
 }
 
 // --- Event listeners ---

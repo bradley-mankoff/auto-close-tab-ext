@@ -25,6 +25,7 @@ import { buryTab, restoreTab, removeEntry, pruneExpiredEntries } from './graveya
 const CLEAN_TITLES_KEY = 'cleanTitles';
 let cleanTitles = new Map<number, string>();
 let cleanTitlesLoaded = false;
+let cleanTitlesDirty = false;
 
 async function loadCleanTitles(openTabIds: Set<number>): Promise<void> {
   if (cleanTitlesLoaded) return;
@@ -44,15 +45,31 @@ async function loadCleanTitles(openTabIds: Set<number>): Promise<void> {
   } catch { /* first run or corrupt */ }
 }
 
+function setCleanTitle(tabId: number, title: string): void {
+  if (cleanTitles.get(tabId) !== title) {
+    cleanTitles.set(tabId, title);
+    cleanTitlesDirty = true;
+  }
+}
+
 async function saveCleanTitles(): Promise<void> {
+  if (!cleanTitlesDirty) return;
   const obj: Record<string, string> = {};
   for (const [k, v] of cleanTitles) obj[String(k)] = v;
   await browser.storage.local.set({ [CLEAN_TITLES_KEY]: obj }).catch(() => {});
+  cleanTitlesDirty = false;
 }
 
 /** Remove cached title when a tab is closed. */
 export function clearCachedTitle(tabId: number): void {
-  cleanTitles.delete(tabId);
+  if (cleanTitles.delete(tabId)) cleanTitlesDirty = true;
+}
+
+/** Drop all cached titles (new browser session: tab ids are recycled). */
+export async function clearAllCachedTitles(): Promise<void> {
+  cleanTitles.clear();
+  cleanTitlesDirty = false;
+  await browser.storage.local.remove(CLEAN_TITLES_KEY).catch(() => {});
 }
 
 export async function startTimer(): Promise<void> {
@@ -144,8 +161,13 @@ async function applyAging(
   const now = Date.now();
 
   const allTabs = await browser.tabs.query({});
-  const tabMap = new Map(allTabs.map(t => [t.id!, t]));
-  const openTabIds = new Set(allTabs.map(t => t.id!));
+  const tabMap = new Map<number, typeof allTabs[number]>();
+  const openTabIds = new Set<number>();
+  for (const t of allTabs) {
+    if (t.id === undefined) continue;
+    tabMap.set(t.id, t);
+    openTabIds.add(t.id);
+  }
 
   await loadCleanTitles(openTabIds);
 
@@ -168,7 +190,7 @@ async function applyAging(
       if ((changed || opts.force) && !tab.discarded) {
         sendAgingUpdate(tabId, 0, timeoutMs, visuals);
       }
-      if (tab.title) cleanTitles.set(tabId, stripAgingPrefix(tab.title));
+      if (tab.title) setCleanTitle(tabId, stripAgingPrefix(tab.title));
       continue;
     }
 
@@ -190,7 +212,7 @@ async function applyAging(
     const oldStage = getStage(tabId);
 
     if (newStage < 4 && tab.title) {
-      cleanTitles.set(tabId, stripAgingPrefix(tab.title));
+      setCleanTitle(tabId, stripAgingPrefix(tab.title));
     }
 
     if (newStage !== oldStage) setStage(tabId, newStage);
@@ -236,7 +258,7 @@ async function applyAging(
           tabCount--;
           showCloseNotification(tab, entry.id);
         }
-        cleanTitles.delete(tabId);
+        clearCachedTitle(tabId);
       } catch {
         // Tab already gone or can't be discarded
       }
@@ -301,7 +323,7 @@ export async function currentAgingMessageFor(tabId: number): Promise<BgToContent
   // long-unused pinned tab would get a stage-4 snapshot and start blinking.
   const allTabs = await browser.tabs.query({});
   const tab = allTabs.find(t => t.id === tabId);
-  if (!tab) return null;
+  if (!tab || tab.discarded) return null;
   const immunityCtx = buildImmunityContext(settings, allTabs, await getLockedTabs(), getVisitedTabIds());
   if (isImmune(tab, immunityCtx)) return null;
 

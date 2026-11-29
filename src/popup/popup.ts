@@ -13,14 +13,29 @@ const countEl = document.getElementById('graveyard-count')!;
 const btnClear = document.getElementById('btn-clear')!;
 const btnOptions = document.getElementById('btn-options')!;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
+const btnStash = document.getElementById('btn-stash') as HTMLButtonElement;
 const pauseBanner = document.getElementById('pause-banner')!;
 
 let allEntries: GraveyardEntry[] = [];
 
 async function loadGraveyard(): Promise<void> {
-  allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
+  // Safari can drop the first message to a cold background page — retry once
+  // before rendering an empty list the badge would then contradict.
+  try {
+    allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
+  } catch {
+    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+    try {
+      allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
+    } catch {
+      allEntries = [];
+    }
+  }
   applyFilters();
 }
+
+const RENDER_LIMIT = 200;
+let filterTimer: number | undefined;
 
 function applyFilters(): void {
   const sortMode = sortSelect.value as GraveyardSortMode;
@@ -38,19 +53,28 @@ function applyFilters(): void {
   render(entries);
 }
 
+function scheduleFilter(): void {
+  clearTimeout(filterTimer);
+  filterTimer = window.setTimeout(() => {
+    filterTimer = undefined;
+    applyFilters();
+  }, 150);
+}
+
 function createPopupEntry(entry: GraveyardEntry): HTMLElement {
   return createEntryElement(entry, { storeEntryId: true, showRemoveButton: true });
 }
 
 function render(entries: GraveyardEntry[]): void {
-  const plural = entries.length !== 1 ? 's' : '';
-  countEl.textContent = msg('tabCount', String(entries.length), plural);
+  const total = entries.length;
+  const plural = total !== 1 ? 's' : '';
+  countEl.textContent = msg('tabCount', String(total), plural);
 
   while (listEl.firstChild) {
     listEl.removeChild(listEl.firstChild);
   }
 
-  if (entries.length === 0) {
+  if (total === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = msg('noClosedTabs');
@@ -59,10 +83,17 @@ function render(entries: GraveyardEntry[]): void {
   }
 
   const fragment = document.createDocumentFragment();
-  for (const entry of entries) {
+  const visible = entries.slice(0, RENDER_LIMIT);
+  for (const entry of visible) {
     fragment.appendChild(createPopupEntry(entry));
   }
   listEl.appendChild(fragment);
+  if (total > RENDER_LIMIT) {
+    const more = document.createElement('div');
+    more.className = 'empty-state';
+    more.textContent = `Showing ${RENDER_LIMIT} of ${total} — refine search`;
+    listEl.appendChild(more);
+  }
 }
 
 // --- Event handlers ---
@@ -89,7 +120,7 @@ listEl.addEventListener('click', async (e) => {
   }
 });
 
-searchInput.addEventListener('input', applyFilters);
+searchInput.addEventListener('input', scheduleFilter);
 sortSelect.addEventListener('change', applyFilters);
 
 btnClear.addEventListener('click', async () => {
@@ -100,6 +131,19 @@ btnClear.addEventListener('click', async () => {
 
 btnOptions.addEventListener('click', () => {
   browser.runtime.openOptionsPage();
+});
+
+btnStash.addEventListener('click', async () => {
+  btnStash.setAttribute('disabled', '');
+  try {
+    const res = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' }) as { ok?: boolean; error?: string } | undefined;
+    if (res?.ok) await loadGraveyard();
+    else if (res?.error) btnStash.title = res.error;
+  } catch {
+    // Cold background — next open retries; keep popup usable.
+  } finally {
+    btnStash.removeAttribute('disabled');
+  }
 });
 
 // --- Pause toggle ---

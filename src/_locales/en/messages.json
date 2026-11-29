@@ -14,6 +14,7 @@
 
   "pauseAging": { "message": "Pause aging" },
   "resumeAging": { "message": "Resume aging" },
+  "stashCurrentTab": { "message": "Stash current tab" },
   "statusPaused": { "message": "Aging paused" },
   "statusRunning": { "message": "Aging active" },
 

@@ -3,13 +3,46 @@ import type { Settings, GraveyardEntry, AgingStage } from './types';
 import { DEFAULT_SETTINGS, STORAGE_KEYS, MIN_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES } from './constants';
 import { capGraveyard, normalizeStageThresholds } from './pure';
 
-// --- Settings ---
+// --- Settings validation ---
+
+function toFiniteNumber(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function sanitizeSettings(stored: Partial<Settings> | undefined): Settings {
+  const merged = { ...DEFAULT_SETTINGS, ...stored };
+  const timeoutMinutes = Math.max(
+    MIN_TIMEOUT_MINUTES,
+    Math.min(MAX_TIMEOUT_MINUTES, toFiniteNumber(merged.timeoutMinutes, DEFAULT_SETTINGS.timeoutMinutes)),
+  );
+  return {
+    ...merged,
+    timeoutMinutes,
+    minTabCount: Math.max(0, Math.min(100, Math.round(toFiniteNumber(merged.minTabCount, DEFAULT_SETTINGS.minTabCount)))),
+    graveyardMaxSize: Math.max(0, Math.min(10000, Math.round(toFiniteNumber(merged.graveyardMaxSize, DEFAULT_SETTINGS.graveyardMaxSize)))),
+    graveyardRetentionDays: Math.max(0, Math.min(365, Math.round(toFiniteNumber(merged.graveyardRetentionDays, 0)))),
+    historySyncEnabled: !!merged.historySyncEnabled,
+    faviconDimming: !!merged.faviconDimming,
+    titlePrefix: !!merged.titlePrefix,
+    titleBlink: !!merged.titleBlink,
+    stageThresholdMinutes: normalizeStageThresholds(merged.stageThresholdMinutes, timeoutMinutes),
+    closeEmptyTabs: !!merged.closeEmptyTabs,
+    protectGroupedTabs: !!merged.protectGroupedTabs,
+    protectUnvisited: !!merged.protectUnvisited,
+    reprotectRestoredTabs: !!merged.reprotectRestoredTabs,
+    expireAction: merged.expireAction === 'discard' ? 'discard' : 'close',
+    whitelistedDomains: Array.isArray(merged.whitelistedDomains)
+      ? merged.whitelistedDomains.filter((d): d is string => typeof d === 'string').slice(0, 100)
+      : DEFAULT_SETTINGS.whitelistedDomains,
+  };
+}
 
 export async function getSettings(): Promise<Settings> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
     const stored = result[STORAGE_KEYS.SETTINGS] as Partial<Settings> | undefined;
-    return { ...DEFAULT_SETTINGS, ...stored };
+    return sanitizeSettings(stored);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -19,14 +52,15 @@ export async function saveSettings(partial: Partial<Settings>): Promise<Settings
   const current = await getSettings();
   const merged = { ...current, ...partial };
 
-  // Enforce bounds to prevent abuse via crafted messages
-  const timeoutMinutes = Math.max(MIN_TIMEOUT_MINUTES, Math.min(MAX_TIMEOUT_MINUTES, Number(merged.timeoutMinutes) || current.timeoutMinutes));
+  // Enforce bounds to prevent abuse via crafted messages.
+  // toFiniteNumber: NaN ?? fallback stays NaN, so validate finiteness first.
+  const timeoutMinutes = Math.max(MIN_TIMEOUT_MINUTES, Math.min(MAX_TIMEOUT_MINUTES, toFiniteNumber(merged.timeoutMinutes, current.timeoutMinutes)));
   const updated: Settings = {
     ...merged,
     timeoutMinutes,
-    minTabCount: Math.max(0, Math.min(100, Number(merged.minTabCount) ?? current.minTabCount)),
-    graveyardMaxSize: Math.max(0, Math.min(10000, Number(merged.graveyardMaxSize) ?? current.graveyardMaxSize)),
-    graveyardRetentionDays: Math.max(0, Math.min(365, Number(merged.graveyardRetentionDays) || 0)),
+    minTabCount: Math.max(0, Math.min(100, Math.round(toFiniteNumber(merged.minTabCount, current.minTabCount)))),
+    graveyardMaxSize: Math.max(0, Math.min(10000, Math.round(toFiniteNumber(merged.graveyardMaxSize, current.graveyardMaxSize)))),
+    graveyardRetentionDays: Math.max(0, Math.min(365, Math.round(toFiniteNumber(merged.graveyardRetentionDays, 0)))),
     historySyncEnabled: !!merged.historySyncEnabled,
     faviconDimming: !!merged.faviconDimming,
     titlePrefix: !!merged.titlePrefix,
@@ -204,29 +238,45 @@ export async function importData(jsonString: string): Promise<void> {
     await saveSettings(data[STORAGE_KEYS.SETTINGS]);
   }
 
-  // Graveyard — validate each entry
+  // Graveyard — validate each entry, require finite timestamps, cap to max size
   if (Array.isArray(data[STORAGE_KEYS.GRAVEYARD])) {
-    const valid = data[STORAGE_KEYS.GRAVEYARD].filter((e: unknown) =>
-      typeof e === 'object' && e !== null &&
-      typeof (e as any).url === 'string' &&
-      typeof (e as any).title === 'string' &&
-      typeof (e as any).closedAt === 'number'
-    ).map((e: any) => ({
-      id: typeof e.id === 'string' ? e.id : `imported-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      url: e.url,
-      title: e.title,
-      faviconUrl: typeof e.faviconUrl === 'string' ? e.faviconUrl : '',
-      closedAt: e.closedAt,
-      domain: typeof e.domain === 'string' ? e.domain : '',
-    }));
+    const settings = await getSettings();
+    const cap = settings.graveyardMaxSize === 0 ? 10000 : settings.graveyardMaxSize;
+    const seen = new Set<string>();
+    const valid = [];
+    for (const e of data[STORAGE_KEYS.GRAVEYARD]) {
+      if (typeof e !== 'object' || e === null) continue;
+      const rec = e as Record<string, unknown>;
+      if (typeof rec.url !== 'string' || typeof rec.title !== 'string') continue;
+      if (typeof rec.closedAt !== 'number' || !Number.isFinite(rec.closedAt)) continue;
+      if (rec.url.length > 8192 || rec.title.length > 1024) continue;
+      const id = typeof rec.id === 'string' && rec.id.length > 0 && rec.id.length <= 128
+        ? rec.id
+        : `imported-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      valid.push({
+        id,
+        url: rec.url,
+        title: rec.title,
+        faviconUrl: typeof rec.faviconUrl === 'string' ? rec.faviconUrl.slice(0, 8192) : '',
+        closedAt: rec.closedAt,
+        domain: typeof rec.domain === 'string' ? rec.domain.slice(0, 256) : '',
+      });
+      if (valid.length >= cap) break;
+    }
     toImport[STORAGE_KEYS.GRAVEYARD] = valid;
   }
 
-  // Locked tabs — validate as number array
+  // Locked tabs — positive integer ids only, deduped and bounded
   if (Array.isArray(data[STORAGE_KEYS.LOCKED_TABS])) {
-    toImport[STORAGE_KEYS.LOCKED_TABS] = data[STORAGE_KEYS.LOCKED_TABS].filter(
-      (id: unknown) => typeof id === 'number' && Number.isFinite(id)
-    );
+    const seen = new Set<number>();
+    for (const id of data[STORAGE_KEYS.LOCKED_TABS]) {
+      if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) continue;
+      if (seen.size >= 1000) break;
+      seen.add(id);
+    }
+    toImport[STORAGE_KEYS.LOCKED_TABS] = [...seen];
   }
 
   if (Object.keys(toImport).length > 0) {

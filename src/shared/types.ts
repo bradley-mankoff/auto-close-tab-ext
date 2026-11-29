@@ -76,6 +76,7 @@ export type UiToBgMsg =
   | { type: 'RESTORE_TAB'; url: string }
   | { type: 'REMOVE_GRAVEYARD_ENTRY'; id: string }
   | { type: 'CLEAR_GRAVEYARD' }
+  | { type: 'STASH_CURRENT_TAB' }
   | { type: 'GET_SETTINGS' }
   | { type: 'SAVE_SETTINGS'; settings: Partial<Settings> }
   | { type: 'GET_TAB_STATES' }

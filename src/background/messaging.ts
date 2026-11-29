@@ -1,10 +1,9 @@
 import browser from 'webextension-polyfill';
 import type { ExtensionMessage } from '../shared/types';
 import { getSettings, saveSettings, getGraveyard, getLockedTabs, lockTab, unlockTab, exportAllData, importData } from '../shared/storage';
-import { restoreTab, removeEntry, clearAll } from './graveyard';
+import { restoreTab, removeEntry, clearAll, stashTab, syncBadge } from './graveyard';
 import { getAllTrackedTabIds, getLastAccessed, getStage, ensureReady, isPaused, setPause, getVisitedTabIds } from './tab-tracker';
 import { refreshVisualsForAllTabs, currentAgingMessageFor } from './timer-manager';
-import { syncBadge } from './graveyard';
 
 function isExtensionSender(sender: browser.Runtime.MessageSender): boolean {
   const extOrigin = browser.runtime.getURL('');
@@ -75,8 +74,9 @@ const MAX_FAVICON_BYTES = 1024 * 1024; // 1 MB
  *
  * Security-relevant choices, all because the URL is page-controlled and this
  * context holds <all_urls>:
- *   - redirects are followed but the FINAL url is re-validated, so a public URL
- *     cannot bounce the fetch onto a private address (SSRF).
+ *   - redirects are rejected (redirect:'error'), so a public URL cannot bounce
+ *     the privileged fetch onto a private address (SSRF). A 30x favicon
+ *     simply isn't dimmed.
  *   - credentials are omitted, so the request carries no cookies.
  *   - the body is read through a reader with a hard byte cap, so a response
  *     with no/By-lying Content-Length cannot buffer unbounded memory.
@@ -170,7 +170,15 @@ export function setupMessageListener(): void {
         // --- Read-only queries (safe from any sender) ---
 
         case 'GET_GRAVEYARD':
-          return getGraveyard();
+          // Self-heal: popup open is the one moment the user sees list and
+          // badge together, so reconcile a stale badge here. Unsigned Safari
+          // rebuilds can wipe storage without clearing badge state. Gated on
+          // extension sender — content scripts may read the list but must not
+          // trigger badge writes.
+          return getGraveyard().then((entries) => {
+            if (isExtensionSender(sender)) syncBadge().catch(() => {});
+            return entries;
+          });
 
         case 'GET_SETTINGS':
           return getSettings();
@@ -203,6 +211,16 @@ export function setupMessageListener(): void {
           if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
           return clearAll().then(() => ({ ok: true }));
 
+        case 'STASH_CURRENT_TAB': {
+          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          // Popup/options ask by role, not id: stash the active tab in the
+          // current window. No tabId crosses the wire, so a hostile page
+          // cannot stash (or probe) arbitrary tabs.
+          return browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+            if (tab?.id === undefined) return { ok: false, error: 'No active tab' };
+            return stashTab(tab.id);
+          });
+        }
         case 'SAVE_SETTINGS': {
           if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
           return saveSettings(msg.settings).then(stored => {
@@ -243,7 +261,10 @@ export function setupMessageListener(): void {
 
         case 'IMPORT_DATA':
           if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
-          return importData(msg.data).then(() => ({ ok: true }));
+          return importData(msg.data)
+            .then(() => syncBadge().catch(() => {}))
+            .then(() => ({ ok: true }))
+            .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : 'Invalid data' }));
 
         default:
           return undefined;
