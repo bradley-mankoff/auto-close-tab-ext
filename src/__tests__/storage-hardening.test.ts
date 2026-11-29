@@ -68,6 +68,19 @@ describe('storage hardening', () => {
     expect(Array.isArray(s.whitelistedDomains)).toBe(true);
   });
 
+  it('defaults the per-window floor to off', async () => {
+    const { getSettings } = await import('../shared/storage');
+    const s = await getSettings();
+    expect(s.countTabsPerWindow).toBe(false);
+  });
+
+  it('coerces a stored per-window floor to a boolean', async () => {
+    store['settings'] = { countTabsPerWindow: 1 };
+    const { getSettings } = await import('../shared/storage');
+    const s = await getSettings();
+    expect(s.countTabsPerWindow).toBe(true);
+  });
+
   it('importData drops entries with non-finite closedAt and dedupes locks', async () => {
     // Dynamic import: vi.resetModules per test requires fresh module registry.
     const { importData } = await import('../shared/storage');

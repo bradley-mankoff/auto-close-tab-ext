@@ -26,6 +26,8 @@
   "unitMinutes": { "message": "minutes" },
   "labelMinTabs": { "message": "Keep at least" },
   "unitTabsOpen": { "message": "tabs open" },
+  "labelCountPerWindow": { "message": "Count tabs per window" },
+  "hintCountPerWindow": { "message": "Keep the minimum above within each window, instead of across all windows" },
   "labelExpireAction": { "message": "When tab expires" },
   "expireClose": { "message": "Close tab (save to graveyard)" },
   "expireDiscard": { "message": "Discard tab (unload from memory)" },

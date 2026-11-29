@@ -16,7 +16,7 @@ import {
   classifyLiveIfGraceElapsed,
   getVisitedTabIds,
 } from './tab-tracker';
-import { buildImmunityContext, isImmune } from './immunity';
+import { buildImmunityContext, floorGroupOf, isImmune } from './immunity';
 import { buryTab, restoreTab, removeEntry, pruneExpiredEntries } from './graveyard';
 
 // Cache clean titles for tabs before stage-4 blink replaces them with
@@ -226,12 +226,19 @@ async function applyAging(
   // on stale, cross-session tab ids. Stages/visuals above still update; the next
   // pass (once live) does the actual closing.
   if (opts.closeExpired && isSessionLive()) {
-    let tabCount = immunityCtx.totalTabCount;
+    // Tabs still open in each floor group: one group per window when the floor
+    // is counted per window, otherwise a single group for the whole browser.
+    // Closing decrements the group it removed from, so a window stops at the
+    // floor without spending its neighbours' tabs.
+    const remaining = new Map(immunityCtx.floorGroupCounts);
+    const countIn = (group: number) => remaining.get(group) ?? 0;
     for (const tabId of tabsToClose) {
-      if (tabCount <= settings.minTabCount) break;
       try {
         const tab = tabMap.get(tabId);
         if (!tab) continue;
+
+        const group = floorGroupOf(tab, settings);
+        if (countIn(group) <= settings.minTabCount) continue;
 
         // Re-check against live tracker state: an await earlier in this loop
         // (a previous buryTab/remove) may have yielded long enough for the user
@@ -249,13 +256,13 @@ async function applyAging(
           } else {
             const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
             await browser.tabs.remove(tabId);
-            tabCount--;
+            remaining.set(group, countIn(group) - 1);
             showCloseNotification(tab, entry.id);
           }
         } else {
           const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
           await browser.tabs.remove(tabId);
-          tabCount--;
+          remaining.set(group, countIn(group) - 1);
           showCloseNotification(tab, entry.id);
         }
         clearCachedTitle(tabId);
