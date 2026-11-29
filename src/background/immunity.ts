@@ -8,27 +8,41 @@ export interface ImmunityContext {
   // showing its tab, so it must not age (only one of them is `active` in the
   // browser's sense of a single focused window, so this is a set).
   activeTabIds: Set<number>;
-  // Tabs left in each floor group: one group per window with "Count tabs per
-  // window" on, or a single group holding every tab with it off.
-  floorGroupCounts: Map<number, number>;
+  // Tabs left in each floor group, for one aging pass.
+  floor: TabFloor;
   lockedTabIds: Set<number>;
   visitedTabIds: Set<number>;
 }
 
+/**
+ * The "keep at least N tabs open" floor during one aging pass: how many tabs
+ * are left in each group, where a group is one window with "Count tabs per
+ * window" on, or the whole browser with it off. The aging pass closes tabs
+ * through it, so a group stops at the floor without spending its neighbours'
+ * tabs, and the pass never handles the grouping or its counts directly.
+ */
+export interface TabFloor {
+  /** Tabs still open in the group this tab counts against. */
+  countFor(tab: Pick<browser.Tabs.Tab, 'windowId'>): number;
+  /** Record that a tab closed: its group has one fewer. */
+  noteClosed(tab: Pick<browser.Tabs.Tab, 'windowId'>): void;
+}
+
 // The shared floor group: every window together when the setting is off, and
 // the fallback for a tab the browser reports without a window id.
-const ALL_WINDOWS_GROUP = -1;
+const ALL_WINDOWS = 'all';
+type FloorGroup = number | typeof ALL_WINDOWS;
 
 /**
- * Which set of tabs the "keep at least N open" floor counts this tab against:
- * its own window with "Count tabs per window" on, otherwise one shared group.
- * A tab with no window id cannot be counted per window, so it falls into the
- * shared group too rather than being counted alone.
+ * Which set of tabs the floor counts this tab against: its own window with
+ * "Count tabs per window" on, otherwise one shared group. A tab with no window
+ * id cannot be counted per window, so it falls into the shared group too rather
+ * than being counted alone.
  */
-export function floorGroupOf(tab: Pick<browser.Tabs.Tab, 'windowId'>, settings: Settings): number {
+function floorGroupOf(tab: Pick<browser.Tabs.Tab, 'windowId'>, settings: Settings): FloorGroup {
   return settings.countTabsPerWindow && tab.windowId !== undefined
     ? tab.windowId
-    : ALL_WINDOWS_GROUP;
+    : ALL_WINDOWS;
 }
 
 const EMPTY_TAB_URLS = ['about:blank', 'about:newtab', 'chrome://newtab/'];
@@ -40,16 +54,23 @@ export function buildImmunityContext(
   visitedTabIds: number[] = []
 ): ImmunityContext {
   const activeTabIds = new Set<number>();
-  const floorGroupCounts = new Map<number, number>();
+  const counts = new Map<FloorGroup, number>();
   for (const tab of tabs) {
     if (tab.active && tab.id !== undefined) activeTabIds.add(tab.id);
     const group = floorGroupOf(tab, settings);
-    floorGroupCounts.set(group, (floorGroupCounts.get(group) ?? 0) + 1);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
   }
+  const floor: TabFloor = {
+    countFor: tab => counts.get(floorGroupOf(tab, settings)) ?? 0,
+    noteClosed: tab => {
+      const group = floorGroupOf(tab, settings);
+      counts.set(group, (counts.get(group) ?? 0) - 1);
+    },
+  };
   return {
     settings,
     activeTabIds,
-    floorGroupCounts,
+    floor,
     lockedTabIds: new Set(lockedTabIds),
     visitedTabIds: new Set(visitedTabIds),
   };
@@ -70,7 +91,7 @@ export function isImmune(
     return true;
   }
 
-  if ((ctx.floorGroupCounts.get(floorGroupOf(tab, ctx.settings)) ?? 0) <= ctx.settings.minTabCount) return true;
+  if (ctx.floor.countFor(tab) <= ctx.settings.minTabCount) return true;
 
   // Tab groups protection (FF 138+ / Chrome)
   if (ctx.settings.protectGroupedTabs && (tab as any).groupId !== undefined && (tab as any).groupId !== -1) {

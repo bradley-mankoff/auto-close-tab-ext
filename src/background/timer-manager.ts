@@ -16,7 +16,7 @@ import {
   classifyLiveIfGraceElapsed,
   getVisitedTabIds,
 } from './tab-tracker';
-import { buildImmunityContext, floorGroupOf, isImmune } from './immunity';
+import { buildImmunityContext, isImmune } from './immunity';
 import { buryTab, restoreTab, removeEntry, pruneExpiredEntries } from './graveyard';
 
 // Cache clean titles for tabs before stage-4 blink replaces them with
@@ -226,19 +226,16 @@ async function applyAging(
   // on stale, cross-session tab ids. Stages/visuals above still update; the next
   // pass (once live) does the actual closing.
   if (opts.closeExpired && isSessionLive()) {
-    // Tabs still open in each floor group: one group per window when the floor
-    // is counted per window, otherwise a single group for the whole browser.
-    // Closing decrements the group it removed from, so a window stops at the
-    // floor without spending its neighbours' tabs.
-    const remaining = new Map(immunityCtx.floorGroupCounts);
-    const countIn = (group: number) => remaining.get(group) ?? 0;
+    // Close through the floor, which tracks what is left in each group: a
+    // window down to minTabCount stops closing without spending the tabs of
+    // the window next to it.
+    const floor = immunityCtx.floor;
     for (const tabId of tabsToClose) {
       try {
         const tab = tabMap.get(tabId);
         if (!tab) continue;
 
-        const group = floorGroupOf(tab, settings);
-        if (countIn(group) <= settings.minTabCount) continue;
+        if (floor.countFor(tab) <= settings.minTabCount) continue;
 
         // Re-check against live tracker state: an await earlier in this loop
         // (a previous buryTab/remove) may have yielded long enough for the user
@@ -249,20 +246,16 @@ async function applyAging(
 
         const cachedTitle = cleanTitles.get(tabId);
 
-        if (settings.expireAction === 'discard') {
-          if (typeof browser.tabs.discard === 'function') {
-            if (tab.discarded) continue;
-            await browser.tabs.discard(tabId);
-          } else {
-            const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
-            await browser.tabs.remove(tabId);
-            remaining.set(group, countIn(group) - 1);
-            showCloseNotification(tab, entry.id);
-          }
+        // Discard leaves the tab open, so it keeps its place in the floor; only
+        // a close takes one back out.
+        const canDiscard = settings.expireAction === 'discard' && typeof browser.tabs.discard === 'function';
+        if (canDiscard) {
+          if (tab.discarded) continue;
+          await browser.tabs.discard(tabId);
         } else {
           const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
           await browser.tabs.remove(tabId);
-          remaining.set(group, countIn(group) - 1);
+          floor.noteClosed(tab);
           showCloseNotification(tab, entry.id);
         }
         clearCachedTitle(tabId);
