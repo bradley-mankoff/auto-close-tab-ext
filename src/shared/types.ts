@@ -26,6 +26,9 @@ export interface Settings {
   graveyardRetentionDays: number;
   historySyncEnabled: boolean;
   minTabCount: number;
+  // Count the minTabCount floor inside each window instead of across every
+  // window. Off (default) keeps the original browser-wide floor.
+  countTabsPerWindow: boolean;
   whitelistedDomains: string[];
 }
 

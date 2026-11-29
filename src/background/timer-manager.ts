@@ -226,12 +226,16 @@ async function applyAging(
   // on stale, cross-session tab ids. Stages/visuals above still update; the next
   // pass (once live) does the actual closing.
   if (opts.closeExpired && isSessionLive()) {
-    let tabCount = immunityCtx.totalTabCount;
+    // Close through the floor, which tracks what is left in each group: a
+    // window down to minTabCount stops closing without spending the tabs of
+    // the window next to it.
+    const floor = immunityCtx.floor;
     for (const tabId of tabsToClose) {
-      if (tabCount <= settings.minTabCount) break;
       try {
         const tab = tabMap.get(tabId);
         if (!tab) continue;
+
+        if (floor.countFor(tab) <= settings.minTabCount) continue;
 
         // Re-check against live tracker state: an await earlier in this loop
         // (a previous buryTab/remove) may have yielded long enough for the user
@@ -242,20 +246,16 @@ async function applyAging(
 
         const cachedTitle = cleanTitles.get(tabId);
 
-        if (settings.expireAction === 'discard') {
-          if (typeof browser.tabs.discard === 'function') {
-            if (tab.discarded) continue;
-            await browser.tabs.discard(tabId);
-          } else {
-            const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
-            await browser.tabs.remove(tabId);
-            tabCount--;
-            showCloseNotification(tab, entry.id);
-          }
+        // Discard leaves the tab open, so it keeps its place in the floor; only
+        // a close takes one back out.
+        const canDiscard = settings.expireAction === 'discard' && typeof browser.tabs.discard === 'function';
+        if (canDiscard) {
+          if (tab.discarded) continue;
+          await browser.tabs.discard(tabId);
         } else {
           const entry = await buryTab(tab, settings.graveyardMaxSize, cachedTitle);
           await browser.tabs.remove(tabId);
-          tabCount--;
+          floor.noteClosed(tab);
           showCloseNotification(tab, entry.id);
         }
         clearCachedTitle(tabId);
