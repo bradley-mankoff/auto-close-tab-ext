@@ -4,18 +4,68 @@ import { sortGraveyard } from '../shared/pure';
 import type { GraveyardSortMode } from '../shared/pure';
 import { createEntryElement } from '../shared/graveyard-ui';
 import { msg, applyI18n } from '../shared/i18n';
+import { requireElement } from '../shared/dom';
+import { logFailure } from '../shared/log';
 
 applyI18n();
 
-const searchInput = document.getElementById('search') as HTMLInputElement;
-const sortSelect = document.getElementById('sort-mode') as HTMLSelectElement;
-const listEl = document.getElementById('graveyard-list')!;
-const countEl = document.getElementById('graveyard-count')!;
-const btnClear = document.getElementById('btn-clear')!;
-const btnOptions = document.getElementById('btn-options')!;
-const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
-const btnStash = document.getElementById('btn-stash') as HTMLButtonElement;
-const pauseBanner = document.getElementById('pause-banner')!;
+const searchInput = requireElement('search', HTMLInputElement);
+const sortSelect = requireElement('sort-mode', HTMLSelectElement);
+const listEl = requireElement('graveyard-list', HTMLElement);
+const countEl = requireElement('graveyard-count', HTMLElement);
+const btnClear = requireElement('btn-clear', HTMLButtonElement);
+const btnOptions = requireElement('btn-options', HTMLButtonElement);
+const btnPause = requireElement('btn-pause', HTMLButtonElement);
+const btnStash = requireElement('btn-stash', HTMLButtonElement);
+const pauseBanner = requireElement('pause-banner', HTMLElement);
+
+/** STASH_CURRENT_TAB and pause results: parsed at the boundary. */
+function isOkResult(value: unknown): value is { ok?: boolean; error?: string; paused?: boolean } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if ('ok' in value) {
+    const ok: unknown = value.ok;
+
+    if (ok !== undefined && typeof ok !== 'boolean') {
+      return false;
+    }
+  }
+
+  if ('error' in value) {
+    const failure: unknown = value.error;
+
+    if (failure !== undefined && typeof failure !== 'string') {
+      return false;
+    }
+  }
+
+  if ('paused' in value) {
+    const paused: unknown = value.paused;
+
+    if (paused !== undefined && typeof paused !== 'boolean') {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/** GET_PAUSE_STATE result: the one field the popup reads. */
+function isPauseState(value: unknown): value is { paused: boolean } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if (!('paused' in value)) {
+    return false;
+  }
+
+  const paused: unknown = value.paused;
+
+  return typeof paused === 'boolean';
+}
 
 let allEntries: Array<GraveyardEntry> = [];
 
@@ -42,8 +92,18 @@ async function loadGraveyard(): Promise<void> {
 const RENDER_LIMIT = 200;
 let filterTimer: number | undefined;
 
+function readSortMode(): GraveyardSortMode {
+  const raw = sortSelect.value;
+
+  if (raw === 'domain' || raw === 'alpha') {
+    return raw;
+  }
+
+  return 'recent';
+}
+
 function applyFilters(): void {
-  const sortMode = sortSelect.value as GraveyardSortMode;
+  const sortMode = readSortMode();
   let entries = sortGraveyard(allEntries, sortMode);
 
   const query = searchInput.value.toLowerCase().trim();
@@ -110,14 +170,27 @@ function render(entries: Array<GraveyardEntry>): void {
 
 listEl.addEventListener('click', (e) => {
   void (async () => {
-    const target = e.target as HTMLElement;
-    const item = target.closest('.graveyard-item') as HTMLElement | null;
+    // oxlint-disable-next-line @nkzw/no-instanceof -- delegated click target arrives as EventTarget; instanceof HTMLElement is the narrow that replaces an as assertion.
+    if (!(e.target instanceof HTMLElement)) {
+      return;
+    }
 
-    if (!item) {return;}
+    const target = e.target;
+    const item = target.closest('.graveyard-item');
+
+    // oxlint-disable-next-line @nkzw/no-instanceof -- closest() returns Element|null; instanceof HTMLElement is the narrow that replaces an as HTMLElement|null assertion.
+    if (!(item instanceof HTMLElement)) {
+      return;
+    }
 
     if (target.classList.contains('btn-remove')) {
       e.stopPropagation();
-      const id = item.dataset.entryId!;
+      const id = item.dataset.entryId;
+
+      if (!id) {
+        return;
+      }
+
       await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
       await loadGraveyard();
 
@@ -125,15 +198,15 @@ listEl.addEventListener('click', (e) => {
     }
 
     const url = item.dataset.url;
-    const id = item.dataset.entryId!;
+    const id = item.dataset.entryId;
 
-    if (url) {
+    if (url && id) {
       await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url });
       await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
       window.close();
     }
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Graveyard click failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('Graveyard click failed', cause);
   });
 });
 
@@ -143,18 +216,20 @@ sortSelect.addEventListener('change', applyFilters);
 
 btnClear.addEventListener('click', () => {
   void (async () => {
-    if (allEntries.length === 0) {return;}
+    if (allEntries.length === 0) {
+      return;
+    }
 
     await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
     await loadGraveyard();
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Clear graveyard failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('Clear graveyard failed', cause);
   });
 });
 
 btnOptions.addEventListener('click', () => {
-  void browser.runtime.openOptionsPage().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Open options failed:', error);
+  void browser.runtime.openOptionsPage().catch((cause: unknown) => {
+    logFailure('Open options failed', cause);
   });
 });
 
@@ -163,17 +238,20 @@ btnStash.addEventListener('click', () => {
     btnStash.setAttribute('disabled', '');
 
     try {
-      const res = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' }) as { ok?: boolean; error?: string } | undefined;
+      const res: unknown = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' });
 
-      if (res?.ok) {await loadGraveyard();}
-      else if (res?.error) {btnStash.title = res.error;}
+      if (isOkResult(res) && res.ok) {
+        await loadGraveyard();
+      } else if (isOkResult(res) && res.error) {
+        btnStash.title = res.error;
+      }
     } catch {
       // Cold background — next open retries; keep popup usable.
     } finally {
       btnStash.removeAttribute('disabled');
     }
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Stash tab failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('Stash tab failed', cause);
   });
 });
 
@@ -193,8 +271,13 @@ function applyPauseState(paused: boolean): void {
 
 async function loadPauseState(): Promise<void> {
   try {
-    const state = await browser.runtime.sendMessage({ type: 'GET_PAUSE_STATE' }) as { paused?: boolean } | undefined;
-    applyPauseState(!!state?.paused);
+    const state: unknown = await browser.runtime.sendMessage({ type: 'GET_PAUSE_STATE' });
+
+    if (isPauseState(state)) {
+      applyPauseState(state.paused);
+    } else {
+      applyPauseState(false);
+    }
   } catch {
     applyPauseState(false);
   }
@@ -208,28 +291,28 @@ btnPause.addEventListener('click', () => {
     applyPauseState(next);
 
     try {
-      const res = await browser.runtime.sendMessage({
+      const res: unknown = await browser.runtime.sendMessage({
         type: 'SET_PAUSE_STATE',
         paused: next,
-      }) as { ok?: boolean; paused?: boolean } | undefined;
+      });
 
       // Reconcile with server-reported state (in case of error)
-      if (res && typeof res.paused === 'boolean') {
+      if (isOkResult(res) && res.paused !== undefined) {
         applyPauseState(res.paused);
       }
     } catch {
       // Revert on error
       applyPauseState(currentlyPaused);
     }
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Pause toggle failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('Pause toggle failed', cause);
   });
 });
 
-void loadGraveyard().catch((error: unknown) => {
-  console.warn('[Aging Tabs] Load graveyard failed:', error);
+void loadGraveyard().catch((cause: unknown) => {
+  logFailure('Load graveyard failed', cause);
 });
 
-void loadPauseState().catch((error: unknown) => {
-  console.warn('[Aging Tabs] Load pause state failed:', error);
+void loadPauseState().catch((cause: unknown) => {
+  logFailure('Load pause state failed', cause);
 });

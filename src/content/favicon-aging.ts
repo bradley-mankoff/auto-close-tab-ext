@@ -19,11 +19,18 @@ let generation = 0;
 let canvas: HTMLCanvasElement | null = null;
 
 function drawGrayscale(img: HTMLImageElement, percentage: number): string {
-  if (!canvas) {canvas = document.createElement('canvas');}
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+  }
 
   canvas.width = 32; // also clears any prior taint
   canvas.height = 32;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+
+  if (!ctx) {
+    throw new Error('2d context unavailable');
+  }
+
   ctx.clearRect(0, 0, 32, 32);
   ctx.filter = `grayscale(${percentage}%)`;
   ctx.globalAlpha = 1 - (percentage / 100) * 0.3; // slight fade at full grayscale
@@ -161,6 +168,38 @@ function getCachedRawFavicon(url: string): string | undefined {
 // Cleared on reset so a transient failure is not remembered forever.
 const faviconUnfetchable = new Set<string>();
 
+/** FETCH_FAVICON_RESULT payload: parsed at the boundary in the message handler. */
+function isFaviconResult(value: unknown): value is { type: 'FETCH_FAVICON_RESULT'; requestId: string; dataUrl: string } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if (!('type' in value) || !('requestId' in value) || !('dataUrl' in value)) {
+    return false;
+  }
+
+  const type: unknown = value.type;
+  const requestId: unknown = value.requestId;
+  const dataUrl: unknown = value.dataUrl;
+
+  return type === 'FETCH_FAVICON_RESULT' && typeof requestId === 'string' && typeof dataUrl === 'string';
+}
+
+/** FETCH_FAVICON_REQUEST acknowledgement: only the ok flag is read. */
+function isFetchAck(value: unknown): value is { ok?: boolean } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if (!('ok' in value)) {
+    return true;
+  }
+
+  const ok: unknown = value.ok;
+
+  return ok === undefined || typeof ok === 'boolean';
+}
+
 /** Redraw a cached/received raw favicon data: URL at the given grayscale. */
 function drawFromRaw(rawDataUrl: string, percentage: number, gen: number): void {
   const img = new Image();
@@ -191,15 +230,20 @@ async function requestFaviconViaBackground(
 
   const cached = getCachedRawFavicon(url);
 
-  if (cached) { drawFromRaw(cached, percentage, gen);
+  if (cached) {
+    drawFromRaw(cached, percentage, gen);
 
- return; }
+    return;
+  }
 
   try {
     const requestId = `${gen}-${url}`;
 
-    const handler = (message: any) => {
-      if (message.type === 'FETCH_FAVICON_RESULT' && message.requestId === requestId) {
+    const handler = (
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime.onMessage dictates this signature; the message is parsed first thing inside by isFaviconResult.
+      message: unknown,
+    ) => {
+      if (isFaviconResult(message) && message.requestId === requestId) {
         browser.runtime.onMessage.removeListener(handler);
         clearTimeout(timeoutId);
         cacheRawFavicon(url, message.dataUrl);
@@ -216,13 +260,13 @@ async function requestFaviconViaBackground(
       browser.runtime.onMessage.removeListener(handler);
     }, 5000);
 
-    const res = await browser.runtime.sendMessage({
+    const res: unknown = await browser.runtime.sendMessage({
       type: 'FETCH_FAVICON_REQUEST',
       url,
       requestId,
-    }) as { ok?: boolean } | undefined;
+    });
 
-    if (res && !res.ok) {
+    if (isFetchAck(res) && !res.ok) {
       clearTimeout(timeoutId);
       browser.runtime.onMessage.removeListener(handler);
       faviconUnfetchable.add(url); // remember the failure; stop hammering it
