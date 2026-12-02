@@ -2,43 +2,72 @@ import browser from 'webextension-polyfill';
 import type { Settings, GraveyardEntry } from '../shared/types';
 import { createEntryElement } from '../shared/graveyard-ui';
 import { msg, applyI18n } from '../shared/i18n';
+import { requireElement } from '../shared/dom';
+import { logFailure } from '../shared/log';
 
 applyI18n();
 
-const timeoutInput = document.getElementById('timeout') as HTMLInputElement;
-const minTabsInput = document.getElementById('minTabs') as HTMLInputElement;
-const countPerWindowToggle = document.getElementById('countTabsPerWindow') as HTMLInputElement;
-const expireActionSelect = document.getElementById('expireAction') as HTMLSelectElement;
-const closeEmptyToggle = document.getElementById('closeEmptyTabs') as HTMLInputElement;
-const protectGroupsToggle = document.getElementById('protectGroupedTabs') as HTMLInputElement;
-const protectUnvisitedToggle = document.getElementById('protectUnvisited') as HTMLInputElement;
-const reprotectRestoredToggle = document.getElementById('reprotectRestoredTabs') as HTMLInputElement;
-const reprotectRestoredField = document.getElementById('reprotect-restored-field')!;
-const faviconToggle = document.getElementById('faviconDimming') as HTMLInputElement;
-const titleToggle = document.getElementById('titlePrefix') as HTMLInputElement;
-const titleBlinkToggle = document.getElementById('titleBlink') as HTMLInputElement;
-const customStagesToggle = document.getElementById('customStages') as HTMLInputElement;
-const stageField = document.getElementById('stage-thresholds-field')!;
-const stageErrorEl = document.getElementById('stage-error')!;
+const timeoutInput = requireElement('timeout', HTMLInputElement);
+const minTabsInput = requireElement('minTabs', HTMLInputElement);
+const countPerWindowToggle = requireElement('countTabsPerWindow', HTMLInputElement);
+const expireActionSelect = requireElement('expireAction', HTMLSelectElement);
+const closeEmptyToggle = requireElement('closeEmptyTabs', HTMLInputElement);
+const protectGroupsToggle = requireElement('protectGroupedTabs', HTMLInputElement);
+const protectUnvisitedToggle = requireElement('protectUnvisited', HTMLInputElement);
+const reprotectRestoredToggle = requireElement('reprotectRestoredTabs', HTMLInputElement);
+const reprotectRestoredField = requireElement('reprotect-restored-field', HTMLElement);
+const faviconToggle = requireElement('faviconDimming', HTMLInputElement);
+const titleToggle = requireElement('titlePrefix', HTMLInputElement);
+const titleBlinkToggle = requireElement('titleBlink', HTMLInputElement);
+const customStagesToggle = requireElement('customStages', HTMLInputElement);
+const stageField = requireElement('stage-thresholds-field', HTMLElement);
+const stageErrorEl = requireElement('stage-error', HTMLElement);
 
 const stageInputs = [1, 2, 3, 4].map(
-  n => document.getElementById(`stage${n}`) as HTMLInputElement,
+  n => requireElement(`stage${n}`, HTMLInputElement),
 );
 
-const whitelistArea = document.getElementById('whitelist') as HTMLTextAreaElement;
-const graveyardSizeInput = document.getElementById('graveyardSize') as HTMLInputElement;
-const graveyardCountEl = document.getElementById('graveyard-count')!;
-const graveyardListEl = document.getElementById('graveyard-list')!;
-const btnExport = document.getElementById('btn-export')!;
-const btnImport = document.getElementById('btn-import') as HTMLInputElement;
-const btnClear = document.getElementById('btn-clear')!;
-const graveyardRetentionSelect = document.getElementById('graveyardRetention') as HTMLSelectElement;
-const historySyncToggle = document.getElementById('historySyncEnabled') as HTMLInputElement;
-const historySyncField = document.getElementById('history-sync-field')!;
-const welcomeBanner = document.getElementById('welcome-banner')!;
-const btnWelcomeDismiss = document.getElementById('btn-welcome-dismiss')!;
-const btnSave = document.getElementById('btn-save')!;
-const saveStatusEl = document.getElementById('save-status')!;
+const whitelistArea = requireElement('whitelist', HTMLTextAreaElement);
+const graveyardSizeInput = requireElement('graveyardSize', HTMLInputElement);
+const graveyardCountEl = requireElement('graveyard-count', HTMLElement);
+const graveyardListEl = requireElement('graveyard-list', HTMLElement);
+const btnExport = requireElement('btn-export', HTMLButtonElement);
+const btnImport = requireElement('btn-import', HTMLInputElement);
+const btnClear = requireElement('btn-clear', HTMLButtonElement);
+const graveyardRetentionSelect = requireElement('graveyardRetention', HTMLSelectElement);
+const historySyncToggle = requireElement('historySyncEnabled', HTMLInputElement);
+const historySyncField = requireElement('history-sync-field', HTMLElement);
+const welcomeBanner = requireElement('welcome-banner', HTMLElement);
+const btnWelcomeDismiss = requireElement('btn-welcome-dismiss', HTMLButtonElement);
+const btnSave = requireElement('btn-save', HTMLButtonElement);
+const saveStatusEl = requireElement('save-status', HTMLElement);
+
+/** IMPORT_DATA result: parsed at the boundary so callers branch on domain values. */
+function isImportResult(value: unknown): value is { ok: boolean; error?: string } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if (!('ok' in value)) {
+    return false;
+  }
+
+  const ok: unknown = value.ok;
+
+  if (typeof ok !== 'boolean') {
+    return false;
+  }
+
+  if ('error' in value) {
+    const failure: unknown = value.error;
+
+    if (failure !== undefined && typeof failure !== 'string') {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 function applySettingsToForm(settings: Settings): void {
   timeoutInput.value = String(settings.timeoutMinutes);
@@ -103,14 +132,18 @@ function applyStageSettings(settings: Settings): void {
   customStagesToggle.checked = custom !== null;
   stageField.hidden = custom === null;
   const values = custom ?? evenStages(settings.timeoutMinutes);
-  stageInputs.forEach((input, i) => { input.value = String(values[i]); });
+  stageInputs.forEach((input, i) => {
+    input.value = String(values[i]);
+  });
   stageErrorEl.hidden = true;
   refreshCustomStageAvailability();
 }
 
 /** null means "use even fractions"; otherwise the raw numbers typed. */
 function readStageInputs(): Array<number> | null {
-  if (!customStagesToggle.checked) {return null;}
+  if (!customStagesToggle.checked) {
+    return null;
+  }
 
   return stageInputs.map(input => Number(input.value));
 }
@@ -121,9 +154,16 @@ function readStageInputs(): Array<number> | null {
  * discard the schedule to null under a "Saved" message.
  */
 function stageInputsValid(): boolean {
-  if (!customStagesToggle.checked) {return true;}
+  if (!customStagesToggle.checked) {
+    return true;
+  }
 
-  const values = readStageInputs()!;
+  const values = readStageInputs();
+
+  if (values === null) {
+    return true;
+  }
+
   // Compare against the timeout as it will actually be stored — clamped to the
   // 30-day maximum — so a huge typed timeout can't wave through a stage mark
   // that the backend then rejects as unreachable.
@@ -139,7 +179,9 @@ customStagesToggle.addEventListener('change', () => {
 
   if (customStagesToggle.checked) {
     const timeout = Number(timeoutInput.value) || 30;
-    evenStages(timeout).forEach((v, i) => { stageInputs[i].value = String(v); });
+    evenStages(timeout).forEach((v, i) => {
+      stageInputs[i].value = String(v);
+    });
   }
 
   stageErrorEl.hidden = true;
@@ -176,9 +218,9 @@ async function saveSettings(): Promise<void> {
   // Bounds enforced in saveSettings — don't duplicate here
   const settings: Partial<Settings> = {
     timeoutMinutes: Number(timeoutInput.value) || 30,
-    minTabCount: Number(minTabsInput.value) ?? 3,
+    minTabCount: Number(minTabsInput.value),
     countTabsPerWindow: countPerWindowToggle.checked,
-    expireAction: expireActionSelect.value as 'close' | 'discard',
+    expireAction: expireActionSelect.value === 'discard' ? 'discard' : 'close',
     closeEmptyTabs: closeEmptyToggle.checked,
     protectGroupedTabs: protectGroupsToggle.checked,
     protectUnvisited: protectUnvisitedToggle.checked,
@@ -188,7 +230,7 @@ async function saveSettings(): Promise<void> {
     titleBlink: titleBlinkToggle.checked,
     stageThresholdMinutes: readStageInputs(),
     whitelistedDomains: domains,
-    graveyardMaxSize: Number(graveyardSizeInput.value) ?? 200,
+    graveyardMaxSize: Number(graveyardSizeInput.value),
     graveyardRetentionDays: Number(graveyardRetentionSelect.value) || 0,
     historySyncEnabled: historySyncToggle.checked,
   };
@@ -198,10 +240,14 @@ async function saveSettings(): Promise<void> {
   // backend silently clamped and the user never learns their input was capped.
   const stored: Settings = await browser.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings });
 
-  if (stored && typeof stored.timeoutMinutes === 'number') {applySettingsToForm(stored);}
+  if (stored && Number.isFinite(stored.timeoutMinutes)) {
+    applySettingsToForm(stored);
+  }
 
   saveStatusEl.textContent = msg('statusSaved');
-  setTimeout(() => { saveStatusEl.textContent = ''; }, 2000);
+  setTimeout(() => {
+    saveStatusEl.textContent = '';
+  }, 2000);
 }
 
 async function loadGraveyard(): Promise<void> {
@@ -237,8 +283,8 @@ function createOptionsEntry(entry: GraveyardEntry): HTMLElement {
     void (async () => {
       await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url: entry.url });
       await loadGraveyard();
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Restore from options failed:', error);
+    })().catch((cause: unknown) => {
+      logFailure('Restore from options failed', cause);
     });
   });
 
@@ -260,14 +306,20 @@ async function importDataFromFile(file: File): Promise<void> {
   const text = await file.text();
 
   try {
-    const res = await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: text }) as { ok?: boolean; error?: string } | undefined;
+    const res: unknown = await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: text });
 
-    if (res && res.ok === false) {throw new Error(res.error || 'Invalid data');}
+    if (isImportResult(res) && res.ok === false) {
+      throw new Error(res.error || 'Invalid data');
+    }
 
     await loadSettings();
     await loadGraveyard();
     saveStatusEl.textContent = msg('statusImported');
-    setTimeout(() => { if (saveStatusEl.textContent === msg('statusImported')) {saveStatusEl.textContent = '';} }, 2000);
+    setTimeout(() => {
+      if (saveStatusEl.textContent === msg('statusImported')) {
+        saveStatusEl.textContent = '';
+      }
+    }, 2000);
   } catch (error) {
     const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
     saveStatusEl.textContent = `${msg('statusImportFailed')}${reason}`;
@@ -277,8 +329,8 @@ async function importDataFromFile(file: File): Promise<void> {
 // --- Event handlers ---
 
 btnSave.addEventListener('click', () => {
-  void saveSettings().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Save settings failed:', error);
+  void saveSettings().catch((cause: unknown) => {
+    logFailure('Save settings failed', cause);
   });
 });
 
@@ -286,14 +338,14 @@ btnClear.addEventListener('click', () => {
   void (async () => {
     await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
     await loadGraveyard();
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Clear graveyard failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('Clear graveyard failed', cause);
   });
 });
 
 btnExport.addEventListener('click', () => {
-  void exportData().catch((error: unknown) => {
-    console.warn('[Aging Tabs] Export failed:', error);
+  void exportData().catch((cause: unknown) => {
+    logFailure('Export failed', cause);
   });
 });
 
@@ -301,8 +353,8 @@ btnImport.addEventListener('change', () => {
   const file = btnImport.files?.[0];
 
   if (file) {
-    void importDataFromFile(file).catch((error: unknown) => {
-      console.warn('[Aging Tabs] Import failed:', error);
+    void importDataFromFile(file).catch((cause: unknown) => {
+      logFailure('Import failed', cause);
     });
     btnImport.value = '';
   }
@@ -338,8 +390,8 @@ historySyncToggle.addEventListener('change', () => {
     }
 
     await saveSettings();
-  })().catch((error: unknown) => {
-    console.warn('[Aging Tabs] History sync toggle failed:', error);
+  })().catch((cause: unknown) => {
+    logFailure('History sync toggle failed', cause);
   });
 });
 
@@ -353,10 +405,10 @@ btnWelcomeDismiss.addEventListener('click', () => {
   welcomeBanner.setAttribute('hidden', '');
 });
 
-void loadSettings().catch((error: unknown) => {
-  console.warn('[Aging Tabs] Load settings failed:', error);
+void loadSettings().catch((cause: unknown) => {
+  logFailure('Load settings failed', cause);
 });
 
-void loadGraveyard().catch((error: unknown) => {
-  console.warn('[Aging Tabs] Load graveyard failed:', error);
+void loadGraveyard().catch((cause: unknown) => {
+  logFailure('Load graveyard failed', cause);
 });

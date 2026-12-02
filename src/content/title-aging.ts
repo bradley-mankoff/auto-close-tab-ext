@@ -109,7 +109,7 @@ function setupObserver(): void {
     const el = document.querySelector('title');
 
     if (el) {
-      headObserver!.disconnect();
+      headObserver?.disconnect();
       headObserver = null;
       observeTitleElement(el);
     }
