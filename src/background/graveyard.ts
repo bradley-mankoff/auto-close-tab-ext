@@ -5,7 +5,18 @@ import { stripAgingPrefix, extractDomain, expireGraveyardEntries } from '../shar
 import { logFailure } from '../shared/log';
 import { BLINK_CLOSING_TEXT } from '../shared/constants';
 import { msg } from '../shared/i18n';
-import { isPaused, ensureReady } from './tab-tracker';
+import { isPaused as realIsPaused, ensureReady as realEnsureReady } from './tab-tracker';
+
+/** Port for the pause/tracker state behind badge and stash flows; defaults are the real tab-tracker. */
+export interface GraveyardTracker {
+  ensureReady: typeof realEnsureReady;
+  isPaused: typeof realIsPaused;
+}
+
+const defaultTracker: GraveyardTracker = {
+  ensureReady: realEnsureReady,
+  isPaused: realIsPaused,
+};
 
 let idCounter = 0;
 
@@ -17,6 +28,7 @@ async function buryTab(
   tab: browser.Tabs.Tab,
   maxSize: number,
   cachedCleanTitle?: string,
+  tracker: GraveyardTracker = defaultTracker,
 ): Promise<GraveyardEntry> {
   const domain = extractDomain(tab.url);
   // Prefer the cached clean title (captured before stage-4 blink replaced it).
@@ -37,7 +49,7 @@ async function buryTab(
   };
 
   const graveyard = await addToGraveyard(entry, maxSize);
-  await updateBadge(graveyard.length);
+  await updateBadge(graveyard.length, tracker);
 
   return entry;
 }
@@ -51,10 +63,11 @@ export async function closeTabIntoGraveyard(
   tab: browser.Tabs.Tab,
   maxSize: number,
   cachedCleanTitle?: string,
+  tracker: GraveyardTracker = defaultTracker,
 ): Promise<GraveyardEntry> {
   if (tab.id === undefined) {throw new Error('Tab has no id');}
 
-  const entry = await buryTab(tab, maxSize, cachedCleanTitle);
+  const entry = await buryTab(tab, maxSize, cachedCleanTitle, tracker);
   await browser.tabs.remove(tab.id);
   showCloseNotification(entry);
 
@@ -72,8 +85,8 @@ export async function restoreTab(url: string): Promise<void> {
 }
 
 /** Stash the caller's tab into the graveyard and close it. */
-export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: string }> {
-  await ensureReady();
+export async function stashTab(tabId: number, tracker: GraveyardTracker = defaultTracker): Promise<{ ok: boolean; error?: string }> {
+  await tracker.ensureReady();
   const tab = await browser.tabs.get(tabId).catch(() => null);
 
   if (!tab?.url) {return { ok: false, error: 'No such tab' };}
@@ -89,33 +102,33 @@ export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: st
   }
 
   const settings = await getSettings();
-  await closeTabIntoGraveyard(tab, settings.graveyardMaxSize);
+  await closeTabIntoGraveyard(tab, settings.graveyardMaxSize, undefined, tracker);
 
   return { ok: true };
 }
 
-export async function removeEntry(id: string): Promise<void> {
+export async function removeEntry(id: string, tracker: GraveyardTracker = defaultTracker): Promise<void> {
   const graveyard = await removeFromGraveyard(id);
-  await updateBadge(graveyard.length);
+  await updateBadge(graveyard.length, tracker);
 }
 
-export async function clearAll(): Promise<void> {
+export async function clearAll(tracker: GraveyardTracker = defaultTracker): Promise<void> {
   await storageClearGraveyard();
-  await updateBadge(0);
+  await updateBadge(0, tracker);
 }
 
-export async function removeEntriesByUrls(urls: Array<string>): Promise<void> {
+export async function removeEntriesByUrls(urls: Array<string>, tracker: GraveyardTracker = defaultTracker): Promise<void> {
   const urlSet = new Set(urls);
   const graveyard = await getGraveyard();
   const filtered = graveyard.filter(e => !urlSet.has(e.url));
 
   if (filtered.length < graveyard.length) {
     await setGraveyard(filtered);
-    await syncBadge();
+    await syncBadge(tracker);
   }
 }
 
-export async function pruneExpiredEntries(maxAgeDays: number): Promise<void> {
+export async function pruneExpiredEntries(maxAgeDays: number, tracker: GraveyardTracker = defaultTracker): Promise<void> {
   if (maxAgeDays <= 0) {return;}
 
   const graveyard = await getGraveyard();
@@ -123,14 +136,14 @@ export async function pruneExpiredEntries(maxAgeDays: number): Promise<void> {
 
   if (pruned.length < graveyard.length) {
     await setGraveyard(pruned);
-    await syncBadge();
+    await syncBadge(tracker);
   }
 }
 
-export async function syncBadge(): Promise<void> {
+export async function syncBadge(tracker: GraveyardTracker = defaultTracker): Promise<void> {
   try {
     const graveyard = await getGraveyard();
-    await updateBadge(graveyard.length);
+    await updateBadge(graveyard.length, tracker);
   } catch {
     // Cosmetic only — never break callers on storage/badge failure.
   }
@@ -164,7 +177,7 @@ function showCloseNotification(entry: GraveyardEntry): void {
   }, 8000);
 }
 
-export function setupNotificationListener(): void {
+export function setupNotificationListener(tracker: GraveyardTracker = defaultTracker): void {
   try {
     if (!browser.notifications?.onClicked) {return;}
 
@@ -179,7 +192,7 @@ export function setupNotificationListener(): void {
 
         if (entry) {
           await restoreTab(entry.url);
-          await removeEntry(entry.id);
+          await removeEntry(entry.id, tracker);
         }
 
         browser.notifications.clear(notifId).catch(() => {});
@@ -192,18 +205,18 @@ export function setupNotificationListener(): void {
   }
 }
 
-async function updateBadge(count: number): Promise<void> {
+async function updateBadge(count: number, tracker: GraveyardTracker = defaultTracker): Promise<void> {
   // Badge is cosmetic: a badge failure must never break bury/remove/clear.
   // A cold Safari background can reject action calls; the next GET_GRAVEYARD
   // (popup open) re-heals the badge, so swallowing here is safe.
   try {
     // Ensure pause state is hydrated — badge updates can fire before the alarm
     // handler calls ensureReady() (e.g., removeEntry from notification click).
-    await ensureReady();
+    await tracker.ensureReady();
 
     // Pause indicator takes precedence over graveyard count — it's actionable
     // state the user needs to see immediately.
-    if (isPaused()) {
+    if (tracker.isPaused()) {
       await browser.action.setBadgeText({ text: '‖' }); // ‖ double vertical line
       await browser.action.setBadgeBackgroundColor({ color: '#f59e0b' }); // amber
 

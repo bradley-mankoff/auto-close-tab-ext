@@ -1,7 +1,20 @@
 import browser from 'webextension-polyfill';
-import { isTabLocked, lockTab, unlockTab } from '../shared/storage';
+import { isTabLocked as realIsTabLocked, lockTab as realLockTab, unlockTab as realUnlockTab } from '../shared/storage';
 import { logFailure } from '../shared/log';
 import { msg } from '../shared/i18n';
+
+/** Port for the lock store behind toggleLockForTab; defaults are the real storage module. */
+export interface LockStore {
+  isTabLocked: typeof realIsTabLocked;
+  lockTab: typeof realLockTab;
+  unlockTab: typeof realUnlockTab;
+}
+
+const defaultLockStore: LockStore = {
+  isTabLocked: realIsTabLocked,
+  lockTab: realLockTab,
+  unlockTab: realUnlockTab,
+};
 
 const MENU_ID = 'aging-tabs-lock-toggle';
 
@@ -33,7 +46,7 @@ export function setupContextMenuListeners(): void {
             if (!tab?.id) {return;}
 
             try {
-              const locked = await isTabLocked(tab.id);
+              const locked = await realIsTabLocked(tab.id);
               await browser.contextMenus.update(MENU_ID, {
                 title: locked ? msg('menuUnlockTab') : msg('menuLockTab'),
               });
@@ -89,17 +102,17 @@ export function createContextMenuItems(): void {
   }
 }
 
-export async function toggleLockForTab(tabId: number): Promise<boolean> {
+export async function toggleLockForTab(tabId: number, store: LockStore = defaultLockStore): Promise<boolean> {
   return serializePerTab(tabId, async () => {
-    const locked = await isTabLocked(tabId);
+    const locked = await store.isTabLocked(tabId);
 
     if (locked) {
-      await unlockTab(tabId);
+      await store.unlockTab(tabId);
 
       return false;
     }
 
-    await lockTab(tabId);
+    await store.lockTab(tabId);
 
     return true;
   });

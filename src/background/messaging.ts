@@ -1,10 +1,91 @@
 import browser from 'webextension-polyfill';
 import type { ExtensionMessage } from '../shared/types';
 import { logFailure } from '../shared/log';
-import { getSettings, saveSettings, getGraveyard, getLockedTabs, lockTab, unlockTab, exportAllData, importData } from '../shared/storage';
-import { restoreTab, removeEntry, clearAll, stashTab, syncBadge } from './graveyard';
-import { getAllTrackedTabIds, getLastAccessed, getStage, ensureReady, isPaused, setPause, getVisitedTabIds } from './tab-tracker';
-import { refreshVisualsForAllTabs, currentAgingMessageFor } from './timer-manager';
+import {
+  getSettings as realGetSettings,
+  saveSettings as realSaveSettings,
+  getGraveyard as realGetGraveyard,
+  getLockedTabs as realGetLockedTabs,
+  lockTab as realLockTab,
+  unlockTab as realUnlockTab,
+  exportAllData as realExportAllData,
+  importData as realImportData,
+} from '../shared/storage';
+import {
+  restoreTab as realRestoreTab,
+  removeEntry as realRemoveEntry,
+  clearAll as realClearAll,
+  stashTab as realStashTab,
+  syncBadge as realSyncBadge,
+} from './graveyard';
+import {
+  getAllTrackedTabIds as realGetAllTrackedTabIds,
+  getLastAccessed as realGetLastAccessed,
+  getStage as realGetStage,
+  ensureReady as realEnsureReady,
+  isPaused as realIsPaused,
+  setPause as realSetPause,
+  getVisitedTabIds as realGetVisitedTabIds,
+} from './tab-tracker';
+import {
+  refreshVisualsForAllTabs as realRefreshVisualsForAllTabs,
+  currentAgingMessageFor as realCurrentAgingMessageFor,
+} from './timer-manager';
+
+/**
+ * Port for the background message handler's dependencies. Each field defaults
+ * to the real module implementation, so production calls setupMessageListener()
+ * with no arguments and tests pass only the stand-ins they need.
+ */
+export interface MessageHandlerDeps {
+  getSettings: typeof realGetSettings;
+  saveSettings: typeof realSaveSettings;
+  getGraveyard: typeof realGetGraveyard;
+  getLockedTabs: typeof realGetLockedTabs;
+  lockTab: typeof realLockTab;
+  unlockTab: typeof realUnlockTab;
+  exportAllData: typeof realExportAllData;
+  importData: typeof realImportData;
+  restoreTab: typeof realRestoreTab;
+  removeEntry: typeof realRemoveEntry;
+  clearAll: typeof realClearAll;
+  stashTab: typeof realStashTab;
+  syncBadge: typeof realSyncBadge;
+  getAllTrackedTabIds: typeof realGetAllTrackedTabIds;
+  getLastAccessed: typeof realGetLastAccessed;
+  getStage: typeof realGetStage;
+  ensureReady: typeof realEnsureReady;
+  isPaused: typeof realIsPaused;
+  setPause: typeof realSetPause;
+  getVisitedTabIds: typeof realGetVisitedTabIds;
+  refreshVisualsForAllTabs: typeof realRefreshVisualsForAllTabs;
+  currentAgingMessageFor: typeof realCurrentAgingMessageFor;
+}
+
+const defaultMessageHandlerDeps: MessageHandlerDeps = {
+  getSettings: realGetSettings,
+  saveSettings: realSaveSettings,
+  getGraveyard: realGetGraveyard,
+  getLockedTabs: realGetLockedTabs,
+  lockTab: realLockTab,
+  unlockTab: realUnlockTab,
+  exportAllData: realExportAllData,
+  importData: realImportData,
+  restoreTab: realRestoreTab,
+  removeEntry: realRemoveEntry,
+  clearAll: realClearAll,
+  stashTab: realStashTab,
+  syncBadge: realSyncBadge,
+  getAllTrackedTabIds: realGetAllTrackedTabIds,
+  getLastAccessed: realGetLastAccessed,
+  getStage: realGetStage,
+  ensureReady: realEnsureReady,
+  isPaused: realIsPaused,
+  setPause: realSetPause,
+  getVisitedTabIds: realGetVisitedTabIds,
+  refreshVisualsForAllTabs: realRefreshVisualsForAllTabs,
+  currentAgingMessageFor: realCurrentAgingMessageFor,
+};
 
 function isExtensionSender(sender: browser.Runtime.MessageSender): boolean {
   const extOrigin = browser.runtime.getURL('');
@@ -185,7 +266,8 @@ async function fetchFaviconDataUrl(url: string): Promise<string | null> {
   }
 }
 
-export function setupMessageListener(): void {
+export function setupMessageListener(overrides: Partial<MessageHandlerDeps> = {}): void {
+  const deps: MessageHandlerDeps = { ...defaultMessageHandlerDeps, ...overrides };
   browser.runtime.onMessage.addListener(
     // oxlint-disable-next-line anti-slop/no-unknown-parameters, quality/no-unknown-returns -- runtime.onMessage dictates this signature; the message is parsed first thing inside by isExtensionMessage and each branch returns its own domain type.
     (message: unknown, sender: browser.Runtime.MessageSender): Promise<unknown> | undefined => {
@@ -203,7 +285,7 @@ export function setupMessageListener(): void {
           // for the next stage transition — which at stage 4 never comes.
           if (sender.tab?.id === undefined) {return Promise.resolve(null);}
 
-          return currentAgingMessageFor(sender.tab.id).catch(() => null);
+          return deps.currentAgingMessageFor(sender.tab.id).catch(() => null);
 
         case 'FETCH_FAVICON_REQUEST': {
           const { url, requestId } = msg;
@@ -239,26 +321,26 @@ export function setupMessageListener(): void {
           // rebuilds can wipe storage without clearing badge state. Gated on
           // extension sender — content scripts may read the list but must not
           // trigger badge writes.
-          return getGraveyard().then((entries) => {
-            if (isExtensionSender(sender)) {syncBadge().catch(() => {});}
+          return deps.getGraveyard().then((entries) => {
+            if (isExtensionSender(sender)) {deps.syncBadge().catch(() => {});}
 
             return entries;
           });
 
         case 'GET_SETTINGS':
-          return getSettings();
+          return deps.getSettings();
 
         case 'GET_TAB_STATES':
           // Wait for tracker init — popup might open during SW cold start
-          return ensureReady().then(() => {
-            const ids = getAllTrackedTabIds();
+          return deps.ensureReady().then(() => {
+            const ids = deps.getAllTrackedTabIds();
             const states: Record<number, { lastAccessed: number; stage: number }> = {};
 
             for (const id of ids) {
-              const lastAccessed = getLastAccessed(id);
+              const lastAccessed = deps.getLastAccessed(id);
 
               if (lastAccessed !== undefined) {
-                states[id] = { lastAccessed, stage: getStage(id) };
+                states[id] = { lastAccessed, stage: deps.getStage(id) };
               }
             }
 
@@ -270,17 +352,17 @@ export function setupMessageListener(): void {
         case 'RESTORE_TAB':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return restoreTab(msg.url).then(() => ({ ok: true }));
+          return deps.restoreTab(msg.url).then(() => ({ ok: true }));
 
         case 'REMOVE_GRAVEYARD_ENTRY':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return removeEntry(msg.id).then(() => ({ ok: true }));
+          return deps.removeEntry(msg.id).then(() => ({ ok: true }));
 
         case 'CLEAR_GRAVEYARD':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return clearAll().then(() => ({ ok: true }));
+          return deps.clearAll().then(() => ({ ok: true }));
 
         case 'STASH_CURRENT_TAB': {
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
@@ -291,18 +373,18 @@ export function setupMessageListener(): void {
           return browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
             if (tab?.id === undefined) {return { ok: false, error: 'No active tab' };}
 
-            return stashTab(tab.id);
+            return deps.stashTab(tab.id);
           });
         }
 
         case 'SAVE_SETTINGS': {
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return saveSettings(msg.settings).then(stored => {
+          return deps.saveSettings(msg.settings).then(stored => {
             // Push the new visuals to every tab now — stage-delta gating would
             // otherwise never repaint tabs already showing an effect the user
             // just turned off. Fire-and-forget; the caller only needs `stored`.
-            refreshVisualsForAllTabs().catch(() => {});
+            deps.refreshVisualsForAllTabs().catch(() => {});
 
             return stored;
           });
@@ -311,39 +393,39 @@ export function setupMessageListener(): void {
         case 'LOCK_TAB':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return lockTab(msg.tabId).then(() => ({ ok: true }));
+          return deps.lockTab(msg.tabId).then(() => ({ ok: true }));
 
         case 'UNLOCK_TAB':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return unlockTab(msg.tabId).then(() => ({ ok: true }));
+          return deps.unlockTab(msg.tabId).then(() => ({ ok: true }));
 
         case 'GET_LOCKED_TABS':
-          return getLockedTabs();
+          return deps.getLockedTabs();
 
         case 'GET_VISITED_TABS':
-          return ensureReady().then(() => getVisitedTabIds());
+          return deps.ensureReady().then(() => deps.getVisitedTabIds());
 
         case 'GET_PAUSE_STATE':
-          return ensureReady().then(() => ({ paused: isPaused() }));
+          return deps.ensureReady().then(() => ({ paused: deps.isPaused() }));
 
         case 'SET_PAUSE_STATE':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return setPause(!!msg.paused)
-            .then(() => syncBadge())
-            .then(() => ({ ok: true, paused: isPaused() }));
+          return deps.setPause(!!msg.paused)
+            .then(() => deps.syncBadge())
+            .then(() => ({ ok: true, paused: deps.isPaused() }));
 
         case 'EXPORT_DATA':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return exportAllData();
+          return deps.exportAllData();
 
         case 'IMPORT_DATA':
           if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
 
-          return importData(msg.data)
-            .then(() => syncBadge().catch(() => {}))
+          return deps.importData(msg.data)
+            .then(() => deps.syncBadge().catch(() => {}))
             .then(() => ({ ok: true }))
             .catch((cause: unknown) => ({ ok: false, error: cause instanceof Error ? cause.message : 'Invalid data' }));
 

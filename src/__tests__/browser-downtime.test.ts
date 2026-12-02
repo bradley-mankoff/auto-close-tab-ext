@@ -49,6 +49,7 @@ function isRemoveString(value: string | Array<string>): value is string {
   return typeof value === 'string';
 }
 
+// oxlint-disable-next-line anti-slop/no-module-mocking -- webextension-polyfill is the browser platform boundary
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {

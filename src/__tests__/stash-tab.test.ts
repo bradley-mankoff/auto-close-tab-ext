@@ -7,6 +7,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type browser from 'webextension-polyfill';
 import type { Settings, GraveyardEntry } from '../shared/types';
 import { stashTab, setupNotificationListener } from '../background/graveyard';
+import type { GraveyardTracker } from '../background/graveyard';
+
+const tracker: GraveyardTracker = {
+  ensureReady: async () => {},
+  isPaused: () => false,
+};
 
 type FakeStoredValue =
   | Settings
@@ -42,6 +48,7 @@ const shared: SharedState = vi.hoisted((): SharedState => ({
   notificationClick: null,
 }));
 
+// oxlint-disable-next-line anti-slop/no-module-mocking -- webextension-polyfill is the browser platform boundary
 vi.mock('webextension-polyfill', () => ({
   default: {
     runtime: { getURL: (p: string) => `safari-web-extension://self/${p}` },
@@ -91,11 +98,6 @@ vi.mock('webextension-polyfill', () => ({
   },
 }));
 
-vi.mock('../background/tab-tracker', () => ({
-  ensureReady: vi.fn(async () => {}),
-  isPaused: vi.fn(() => false),
-}));
-
 function isGraveyardEntries(value: FakeStoredValue | undefined): value is Array<GraveyardEntry> {
   if (!Array.isArray(value)) {
     return false;
@@ -142,7 +144,7 @@ beforeEach(() => {
 
 describe('stashTab', () => {
   it('saves an http tab to the closed-tabs list', async () => {
-    expect(await stashTab(7)).toEqual({ ok: true });
+    expect(await stashTab(7, tracker)).toEqual({ ok: true });
     expect(entries()).toHaveLength(1);
     expect(entries()[0].url).toBe('https://example.com/page');
     expect(entries()[0].title).toBe('Example Page');
@@ -150,20 +152,20 @@ describe('stashTab', () => {
   });
 
   it('closes the stashed tab', async () => {
-    expect(await stashTab(7)).toEqual({ ok: true });
+    expect(await stashTab(7, tracker)).toEqual({ ok: true });
     expect(shared.removed).toEqual([7]);
   });
 
   it('offers to restore the closed tab in a notification', async () => {
-    expect(await stashTab(7)).toEqual({ ok: true });
+    expect(await stashTab(7, tracker)).toEqual({ ok: true });
     expect(shared.notifications).toHaveLength(1);
     expect(shared.notifications[0].options.title).toBe('Tab closed');
     expect(shared.notifications[0].options.message).toBe('Example Page (example.com)');
   });
 
   it('restores the stashed tab when its close notification is clicked', async () => {
-    expect(await stashTab(7)).toEqual({ ok: true });
-    setupNotificationListener();
+    expect(await stashTab(7, tracker)).toEqual({ ok: true });
+    setupNotificationListener(tracker);
     void shared.notificationClick!(shared.notifications[0].id);
     await vi.waitFor(() => {
       expect(shared.createdTabs).toEqual([{ url: 'https://example.com/page', active: true }]);
@@ -182,20 +184,20 @@ describe('stashTab', () => {
       closedAt: 0,
       domain: 'example.com',
     }];
-    expect(await stashTab(7)).toEqual({ ok: false, error: 'Already stashed' });
+    expect(await stashTab(7, tracker)).toEqual({ ok: false, error: 'Already stashed' });
     expect(shared.removed).toEqual([]);
     expect(shared.notifications).toEqual([]);
     expect(entries()).toHaveLength(1);
   });
 
   it('leaves a non-http tab open', async () => {
-    expect(await stashTab(9)).toEqual({ ok: false, error: 'Only http(s) tabs can be stashed' });
+    expect(await stashTab(9, tracker)).toEqual({ ok: false, error: 'Only http(s) tabs can be stashed' });
     expect(shared.removed).toEqual([]);
     expect(entries()).toHaveLength(0);
   });
 
   it('rejects unknown tab ids without closing anything', async () => {
-    expect(await stashTab(99)).toEqual({ ok: false, error: 'No such tab' });
+    expect(await stashTab(99, tracker)).toEqual({ ok: false, error: 'No such tab' });
     expect(shared.removed).toEqual([]);
     expect(entries()).toHaveLength(0);
   });
