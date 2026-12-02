@@ -149,7 +149,6 @@ function showCloseNotification(entry: GraveyardEntry): void {
     iconUrl: browser.runtime.getURL('icons/icon-128.png'),
     title: msg('notifTabClosed'),
     message: entry.domain ? `${entry.title} (${entry.domain})` : entry.title,
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
   }).catch((cause: unknown) => {
     logFailure('Notification failed', cause);
   });
@@ -184,7 +183,6 @@ export function setupNotificationListener(): void {
         }
 
         browser.notifications.clear(notifId).catch(() => {});
-      // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
       })().catch((cause: unknown) => {
         logFailure('Notification click failed', cause);
       });

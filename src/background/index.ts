@@ -6,7 +6,7 @@ import { setupContextMenuListeners, createContextMenuItems, toggleLockForTab } f
 import { syncBadge, setupNotificationListener } from './graveyard';
 import { setupHistorySyncListener } from './history-sync';
 import { isRestrictedUrl } from '../shared/pure';
-import { logFailure } from '../shared/log';
+import { logFailure, logError } from '../shared/log';
 
 // Register all listeners synchronously at module load. MV3 requires this so
 // wake-up events are not dropped before async init completes.
@@ -23,9 +23,8 @@ setupHistorySyncListener();
 setupKeyboardShortcuts();
 
 browser.alarms.onAlarm.addListener((alarm) => {
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
   void onAlarmFired(alarm).catch((cause: unknown) => {
-    logFailure('Alarm handler error', cause);
+    logError('Alarm handler error', cause);
   });
 });
 
@@ -33,8 +32,7 @@ browser.alarms.onAlarm.addListener((alarm) => {
 // if the alarm already exists (persisted across SW restarts), this is a cheap
 // no-op. This guards against edge cases where the alarm was never created
 // (e.g., onInstalled didn't fire reliably) without resetting the countdown.
-// oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
-startTimer().catch((cause: unknown) => logFailure('startTimer error', cause));
+startTimer().catch((cause: unknown) => logError('startTimer error', cause));
 
 // Full initialization — only runs on browser startup or extension install/update,
 // NOT on every SW wake-up. Alarms and context menus persist across SW restarts,
@@ -62,9 +60,8 @@ async function init(freshInstall: boolean, freshSession: boolean): Promise<void>
         url: browser.runtime.getURL('options/options.html?welcome=1'),
       }).catch(() => {});
     }
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
-  } catch (cause) {
-    logFailure('Init error', cause);
+  } catch (error) {
+    logError('Init error', error);
   }
 
   void injectContentScripts();
@@ -82,7 +79,6 @@ function setupKeyboardShortcuts(): void {
           await toggleLockForTab(tab.id);
         }
       }
-    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
     })().catch((cause: unknown) => {
       logFailure('Keyboard shortcut failed', cause);
     });
@@ -103,9 +99,8 @@ async function injectContentScripts(): Promise<void> {
         })
       )
     );
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
-  } catch (cause) {
-    logFailure('Content script injection failed', cause);
+  } catch (error) {
+    logFailure('Content script injection failed', error);
   }
 }
 
@@ -118,9 +113,8 @@ async function injectContentScripts(): Promise<void> {
 //   valid -> preserve timers and locks (a reset here would wipe them on every
 //   auto-update).
 browser.runtime.onStartup.addListener(() => {
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
   void init(false, true).catch((cause: unknown) => {
-    logFailure('Init error', cause);
+    logError('Init error', cause);
   });
 });
 
@@ -133,9 +127,8 @@ browser.runtime.onInstalled.addListener((details) => {
   const migrating = details.reason === 'update'
     && isOlderThan(details.previousVersion, SESSION_MODEL_VERSION);
 
-  // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
   void init(freshInstall, freshInstall || migrating).catch((cause: unknown) => {
-    logFailure('Init error', cause);
+    logError('Init error', cause);
   });
   // Always recreate menu items on install/update (handles permission changes)
   createContextMenuItems();

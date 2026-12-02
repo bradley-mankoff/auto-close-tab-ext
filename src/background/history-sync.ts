@@ -26,7 +26,6 @@ export function setupHistorySyncListener(): void {
         } else if (removed.urls?.length) {
           await removeEntriesByUrls(removed.urls);
         }
-      // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
       })().catch((cause: unknown) => {
         logFailure('History sync failed', cause);
       });

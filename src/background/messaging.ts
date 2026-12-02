@@ -219,7 +219,6 @@ export function setupMessageListener(): void {
                   type: 'FETCH_FAVICON_RESULT',
                   dataUrl,
                   requestId,
-                // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
                 }).catch((cause: unknown) => {
                   logFailure('Favicon result send failed', cause);
                 });
@@ -346,7 +345,6 @@ export function setupMessageListener(): void {
           return importData(msg.data)
             .then(() => syncBadge().catch(() => {}))
             .then(() => ({ ok: true }))
-            // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
             .catch((cause: unknown) => ({ ok: false, error: cause instanceof Error ? cause.message : 'Invalid data' }));
 
         default:

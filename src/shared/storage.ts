@@ -21,30 +21,32 @@ function isSettingsObject(value: unknown): value is Partial<Settings> {
   return typeof value === 'object' && value !== null;
 }
 
-function isTabTimesRecord(value: unknown): value is Record<number, number> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {return false;}
-
-  return Object.values(value).every(isFiniteNumber);
+/** A plain stored object: container shape only, entries are re-checked by callers. */
+function isPlainObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isAgingStageValue(value: unknown): value is AgingStage {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_STAGE;
 }
 
-function isTabStagesRecord(value: unknown): value is Record<number, AgingStage> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {return false;}
+/** A stored graveyard entry: every field our own code writes, re-checked on read. */
+function isStoredGraveyardEntry(value: unknown): value is GraveyardEntry {
+  if (typeof value !== 'object' || value === null) {return false;}
 
-  return Object.values(value).every(isAgingStageValue);
-}
+  if (!('id' in value) || !('url' in value) || !('title' in value)) {return false;}
 
-/** Our own code wrote the array; entry drift is tolerated as before. */
-function isGraveyardArray(value: unknown): value is Array<GraveyardEntry> {
-  return Array.isArray(value);
-}
+  if (!('faviconUrl' in value) || !('closedAt' in value) || !('domain' in value)) {return false;}
 
-/** Our own code wrote the array; membership is re-checked by callers. */
-function isNumberArray(value: unknown): value is Array<number> {
-  return Array.isArray(value);
+  const id: unknown = value.id;
+  const url: unknown = value.url;
+  const title: unknown = value.title;
+  const faviconUrl: unknown = value.faviconUrl;
+  const closedAt: unknown = value.closedAt;
+  const domain: unknown = value.domain;
+
+  return typeof id === 'string' && typeof url === 'string' && typeof title === 'string'
+    && typeof faviconUrl === 'string' && isFiniteNumber(closedAt) && typeof domain === 'string';
 }
 
 /** The JSON import document: an object whose known sections are re-validated below. */
@@ -192,7 +194,17 @@ export async function getTabTimes(): Promise<Record<number, number>> {
     const result = await browser.storage.local.get(STORAGE_KEYS.TAB_TIMES);
     const stored: unknown = result[STORAGE_KEYS.TAB_TIMES];
 
-    return isTabTimesRecord(stored) ? stored : {};
+    // One bad value used to fail the whole record and reset every tab's
+    // timer; keep the finite entries and drop only the corrupt ones.
+    if (!isPlainObject(stored)) {return {};}
+
+    const times: Record<number, number> = {};
+
+    for (const [k, v] of Object.entries(stored)) {
+      if (isFiniteNumber(v)) {times[Number(k)] = v;}
+    }
+
+    return times;
   } catch {
     return {};
   }
@@ -209,7 +221,15 @@ export async function getTabStages(): Promise<Record<number, AgingStage>> {
     const result = await browser.storage.local.get(STORAGE_KEYS.TAB_STAGES);
     const stored: unknown = result[STORAGE_KEYS.TAB_STAGES];
 
-    return isTabStagesRecord(stored) ? stored : {};
+    if (!isPlainObject(stored)) {return {};}
+
+    const stages: Record<number, AgingStage> = {};
+
+    for (const [k, v] of Object.entries(stored)) {
+      if (isAgingStageValue(v)) {stages[Number(k)] = v;}
+    }
+
+    return stages;
   } catch {
     return {};
   }
@@ -226,7 +246,9 @@ export async function getGraveyard(): Promise<Array<GraveyardEntry>> {
     const result = await browser.storage.local.get(STORAGE_KEYS.GRAVEYARD);
     const data: unknown = result[STORAGE_KEYS.GRAVEYARD];
 
-    return isGraveyardArray(data) ? data : [];
+    if (!Array.isArray(data)) {return [];}
+
+    return data.filter(isStoredGraveyardEntry);
   } catch {
     return [];
   }
@@ -285,7 +307,9 @@ export async function getLockedTabs(): Promise<Array<number>> {
     const result = await browser.storage.local.get(STORAGE_KEYS.LOCKED_TABS);
     const data: unknown = result[STORAGE_KEYS.LOCKED_TABS];
 
-    return isNumberArray(data) ? data : [];
+    if (!Array.isArray(data)) {return [];}
+
+    return data.filter(isLockableTabId);
   } catch {
     return [];
   }

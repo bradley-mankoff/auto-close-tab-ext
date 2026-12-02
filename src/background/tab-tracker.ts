@@ -539,7 +539,6 @@ export function setupTabListeners(): void {
         await flush();
       })().catch(() => {});
       browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
-    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
     })().catch((cause: unknown) => {
       logFailure('Tab activation failed', cause);
     });
@@ -552,7 +551,6 @@ export function setupTabListeners(): void {
       if (tab.id !== undefined) {
         recordNewTab(tab.id).catch(() => {});
       }
-    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
     })().catch((cause: unknown) => {
       logFailure('Tab created handler failed', cause);
     });
@@ -564,7 +562,6 @@ export function setupTabListeners(): void {
       removeTab(tabId);
       clearCachedTitle(tabId);
       unlockTab(tabId).catch(() => {});
-    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
     })().catch((cause: unknown) => {
       logFailure('Tab removed handler failed', cause);
     });
@@ -579,7 +576,6 @@ export function setupTabListeners(): void {
         recordActivation(tabId).catch(() => {});
         browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
       }
-    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
     })().catch((cause: unknown) => {
       logFailure('Tab updated handler failed', cause);
     });
@@ -619,7 +615,6 @@ export function setupTabListeners(): void {
             await browser.storage.local.set({ [STORAGE_KEYS.IDLE_SINCE]: idleSince });
           }
         }
-      // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
       }).catch((cause: unknown) => {
         logFailure('idle handler error', cause);
       });

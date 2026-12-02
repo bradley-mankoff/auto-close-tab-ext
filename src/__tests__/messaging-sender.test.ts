@@ -38,7 +38,7 @@ vi.mock('../background/graveyard', () => ({
   restoreTab: vi.fn(async () => {}),
   removeEntry: vi.fn(async () => {}),
   clearAll: vi.fn(async () => {}),
-  syncBadge: vi.fn(),
+  syncBadge: vi.fn(async () => {}),
 }));
 
 vi.mock('../background/tab-tracker', () => ({
@@ -87,6 +87,15 @@ describe('messaging trust boundary', () => {
     expect(await listener!({ type: 'EXPORT_DATA' }, CONTENT_SENDER)).toEqual({ ok: false });
     expect(storageMocks.lockTab).not.toHaveBeenCalled();
     expect(storageMocks.exportAllData).not.toHaveBeenCalled();
+  });
+
+  it('unknown message types are ignored while known types are handled', async () => {
+    // The listener gates on a hand-kept KNOWN_MESSAGE_TYPES set that copies
+    // the ExtensionMessage union: a type added to the union later but not to
+    // the set must stay ignored (undefined) rather than reaching the switch.
+    expect(await listener!({ type: 'NO_SUCH_TYPE' }, EXT_SENDER)).toBeUndefined();
+    expect(await listener!(null, EXT_SENDER)).toBeUndefined();
+    expect(await listener!({ type: 'GET_GRAVEYARD' }, EXT_SENDER)).toEqual([]);
   });
 
   it('IMPORT_DATA failure returns ok:false instead of rejecting', async () => {
