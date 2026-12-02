@@ -3,8 +3,12 @@
  * Content/web senders get { ok: false } and no side effect.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings } from '../shared/types';
 
-let listener: ((msg: unknown, sender: Record<string, unknown>) => Promise<unknown> | undefined) | null = null;
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, quality/no-unknown-returns -- the test calls the real unknown-accepting listener with invalid messages to verify they are ignored, mirroring the runtime-dictated signature in messaging.ts.
+let listener: ((msg: unknown, sender: browser.Runtime.MessageSender) => Promise<unknown> | undefined) | null = null;
 
 vi.mock('webextension-polyfill', () => ({
   default: {
@@ -17,7 +21,7 @@ vi.mock('webextension-polyfill', () => ({
 }));
 
 const storageMocks = vi.hoisted(() => ({
-  saveSettings: vi.fn(async (s: unknown) => s),
+  saveSettings: vi.fn(async (s: Partial<Settings>) => s),
   lockTab: vi.fn(async () => []),
   exportAllData: vi.fn(async () => '{}'),
   importData: vi.fn(async () => {}),
@@ -56,8 +60,45 @@ vi.mock('../background/timer-manager', () => ({
   currentAgingMessageFor: vi.fn(async () => null),
 }));
 
-const CONTENT_SENDER = { tab: { id: 7 }, url: 'https://evil.example/' };
-const EXT_SENDER = { url: 'chrome-extension://self/options/options.html' };
+const CONTENT_SENDER = fromPartial<browser.Runtime.MessageSender>({
+  tab: fromPartial<browser.Tabs.Tab>({ id: 7 }),
+  url: 'https://evil.example/',
+});
+
+const EXT_SENDER = fromPartial<browser.Runtime.MessageSender>({
+  url: 'chrome-extension://self/options/options.html',
+});
+
+interface ImportFailure {
+  ok: boolean;
+  error?: string;
+}
+
+function isImportFailure(value: unknown): value is ImportFailure {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  if (!('ok' in value)) {
+    return false;
+  }
+
+  const ok: unknown = value.ok;
+
+  if (typeof ok !== 'boolean') {
+    return false;
+  }
+
+  if ('error' in value) {
+    const failure: unknown = value.error;
+
+    if (failure !== undefined && typeof failure !== 'string') {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 describe('messaging trust boundary', () => {
   beforeEach(async () => {
@@ -100,7 +141,12 @@ describe('messaging trust boundary', () => {
 
   it('IMPORT_DATA failure returns ok:false instead of rejecting', async () => {
     storageMocks.importData.mockRejectedValueOnce(new Error('Unexpected token'));
-    const res = await listener!({ type: 'IMPORT_DATA', data: '{{{' }, EXT_SENDER) as { ok: boolean; error?: string };
+    const res: unknown = await listener!({ type: 'IMPORT_DATA', data: '{{{' }, EXT_SENDER);
+
+    if (!isImportFailure(res)) {
+      throw new Error('expected IMPORT_DATA failure to return an ok/error pair');
+    }
+
     expect(res.ok).toBe(false);
     expect(res.error).toContain('Unexpected token');
   });

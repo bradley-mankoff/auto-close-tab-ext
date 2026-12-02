@@ -4,31 +4,72 @@
  * seeded/cleared on a new-session reset per reprotectRestoredTabs.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
-const store: Record<string, unknown> = {};
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+const store: Record<string, FakeStoredValue> = {};
+
+type StorageGetKeys = Parameters<typeof browser.storage.local.get>[0];
+
+function isStringKey(value: StorageGetKeys): value is string {
+  return typeof value === 'string';
+}
+
+function isUnknownString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+function isRecord(value: unknown): value is Record<string, FakeStoredValue> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  return true;
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: any) => {
-          if (keys === null) {return clone(store);}
+        get: vi.fn(async (keys: StorageGetKeys) => {
+          if (keys === null || keys === undefined) {
+            return structuredClone(store);
+          }
 
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
-          for (const k of keyList) {if (k in store) {result[k] = clone(store[k]);}}
+          for (const k of keyList) {
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
+          }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) {store[k] = clone(v);}
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
+          for (const [k, v] of Object.entries(items)) {
+            store[k] = structuredClone(v);
+          }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = typeof keys === 'string' ? [keys] : keys;
+          const list = isRemoveString(keys) ? [keys] : keys;
 
-          for (const k of list) {delete store[k];}
+          for (const k of list) {
+            delete store[k];
+          }
         }),
       },
       session: {
@@ -39,7 +80,7 @@ vi.mock('webextension-polyfill', () => ({
     tabs: {
       query: vi.fn(async () => []),
       sendMessage: vi.fn(async () => {}),
-      onActivated: { addListener: vi.fn((fn: any) => { activatedHandler = fn; }) },
+      onActivated: { addListener: vi.fn((fn: (info: { tabId: number }) => Promise<void>) => { activatedHandler = fn; }) },
       onCreated: { addListener: vi.fn() },
       onRemoved: { addListener: vi.fn() },
       onUpdated: { addListener: vi.fn() },
@@ -48,14 +89,22 @@ vi.mock('webextension-polyfill', () => ({
   },
 }));
 
-let activatedHandler: ((info: { tabId: number }) => any) | null = null;
+function isRemoveString(value: string | Array<string>): value is string {
+  return typeof value === 'string';
+}
 
-function setSettings(over: Record<string, unknown>) {
-  store['settings'] = { ...(store['settings'] || {}), ...over };
+let activatedHandler: ((info: { tabId: number }) => Promise<void>) | null = null;
+
+function setSettings(over: Partial<Settings>): void {
+  const current = store['settings'];
+  const base = isRecord(current) ? current : {};
+  store['settings'] = { ...base, ...over };
 }
 
 beforeEach(() => {
-  for (const k of Object.keys(store)) {delete store[k];}
+  for (const k of Object.keys(store)) {
+    delete store[k];
+  }
 
   vi.clearAllMocks();
   vi.resetModules();
@@ -63,18 +112,22 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-async function load(openTabs: Array<any>) {
+async function load(openTabs: Array<browser.Tabs.Tab>) {
   const tracker = await import('../background/tab-tracker');
-  const browser = (await import('webextension-polyfill')).default;
-  vi.mocked(browser.tabs.query).mockResolvedValue(openTabs as any);
+  const mockedBrowser = (await import('webextension-polyfill')).default;
+  vi.mocked(mockedBrowser.tabs.query).mockResolvedValue(openTabs);
 
   return tracker;
+}
+
+function fakeTab(id: number, active: boolean, url: string): browser.Tabs.Tab {
+  return fromPartial<browser.Tabs.Tab>({ id, active, url });
 }
 
 describe('visited-tabs lifecycle', () => {
   it('markVisited adds a tab and persists it', async () => {
     store['visitedTabs'] = []; // key present == not first run; tab 5 stays unvisited
-    const tracker = await load([{ id: 5, active: false, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(5, false, 'https://a.com')]);
     await tracker.initTracker();
 
     expect(tracker.getVisitedTabIds()).not.toContain(5);
@@ -90,8 +143,8 @@ describe('visited-tabs lifecycle', () => {
     store['tabTimes'] = { 1: Date.now(), 2: Date.now() };
 
     const tracker = await load([
-      { id: 1, active: false, url: 'https://a.com' },
-      { id: 2, active: false, url: 'https://b.com' },
+      fakeTab(1, false, 'https://a.com'),
+      fakeTab(2, false, 'https://b.com'),
     ]);
 
     await tracker.initTracker();
@@ -102,7 +155,7 @@ describe('visited-tabs lifecycle', () => {
 
   it('does not re-seed when the key is present but empty (reprotect-cleared)', async () => {
     store['visitedTabs'] = []; // deliberately cleared
-    const tracker = await load([{ id: 1, active: false, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(1, false, 'https://a.com')]);
     await tracker.initTracker();
 
     expect(tracker.getVisitedTabIds()).toEqual([]);
@@ -117,7 +170,7 @@ describe('visited-tabs lifecycle', () => {
     store['tabTimes'] = { 5: EXPIRED };
     store['tabStages'] = { 5: 4 };
 
-    const tracker = await load([{ id: 5, active: true, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(5, true, 'https://a.com')]);
     await tracker.initTracker();
     tracker.setupTabListeners();
     expect(activatedHandler).toBeTypeOf('function');
@@ -136,8 +189,8 @@ describe('visited-tabs lifecycle', () => {
     store['tabTimes'] = { 1: Date.now(), 5: Date.now() };
 
     const tracker = await load([
-      { id: 1, active: false, url: 'https://a.com' },
-      { id: 5, active: true, url: 'https://b.com' },
+      fakeTab(1, false, 'https://a.com'),
+      fakeTab(5, true, 'https://b.com'),
     ]);
 
     await tracker.initTracker();
@@ -145,40 +198,88 @@ describe('visited-tabs lifecycle', () => {
 
     // Make the timer-persist path (setTabTimes) reject; the visited write must
     // still land, so a recycle would not reload the tab as unvisited.
-    const browser = (await import('webextension-polyfill')).default;
-    const realSet = browser.storage.local.set;
-    (browser.storage.local.set as any) = vi.fn(async (items: Record<string, unknown>) => {
-      if ('tabTimes' in items) {throw new Error('timer write failed');}
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.storage.local.set).mockImplementation(async (
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- browser.storage dictates this signature; the payload is branched on its keys below.
+      items: unknown,
+    ) => {
+      if (isTimerWrite(items)) {
+        throw new Error('timer write failed');
+      }
 
-      return (realSet as any)(items);
+      if (!isRecord(items)) {
+        throw new Error('unexpected storage payload');
+      }
+
+      for (const [k, v] of Object.entries(items)) {
+        store[k] = structuredClone(v);
+      }
     });
 
     try {
       // Switch from tab 1 (prev) to unvisited tab 5.
       await activatedHandler!({ tabId: 1 });
       await activatedHandler!({ tabId: 5 });
-      await new Promise(r => setTimeout(r, 0));
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 0);
+      });
 
       expect(store['visitedTabs']).toContain(5);
     } finally {
-      browser.storage.local.set = realSet;
+      vi.mocked(mockedBrowser.storage.local.set).mockRestore();
     }
   });
 
   it('does not wedge init when the visited-key read fails (falls back to seed)', async () => {
     store['tabTimes'] = { 1: Date.now() };
-    const browser = (await import('webextension-polyfill')).default;
-    const realGet = browser.storage.local.get;
-    (browser.storage.local.get as any) = vi.fn(async (keys: any) => {
-      if (keys === 'visitedTabs') {throw new Error('read failed');}
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.storage.local.get).mockImplementation(async (
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- browser.storage dictates this signature; the key is compared to a literal below.
+      keys: unknown,
+    ) => {
+      if (keys === 'visitedTabs') {
+        throw new Error('read failed');
+      }
 
-      return (realGet as any)(keys);
+      if (keys === null || keys === undefined) {
+        return structuredClone(store);
+      }
+
+      if (isUnknownString(keys)) {
+        return keys in store ? { [keys]: structuredClone(store[keys]) } : {};
+      }
+
+      if (Array.isArray(keys)) {
+        const result: Record<string, FakeStoredValue> = {};
+
+        for (const entry of keys) {
+          if (isUnknownString(entry) && entry in store) {
+            result[entry] = structuredClone(store[entry]);
+          }
+        }
+
+        return result;
+      }
+
+      if (isRecord(keys)) {
+        const result: Record<string, FakeStoredValue> = {};
+
+        for (const k of Object.keys(keys)) {
+          if (k in store) {
+            result[k] = structuredClone(store[k]);
+          }
+        }
+
+        return result;
+      }
+
+      return {};
     });
 
     try {
       const tracker = await import('../background/tab-tracker');
-      vi.mocked(browser.tabs.query).mockResolvedValue([
-        { id: 1, active: false, url: 'https://a.com' } as any,
+      vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+        fakeTab(1, false, 'https://a.com'),
       ]);
 
       // Must resolve, not reject (a rejected initPromise would wedge ensureReady).
@@ -186,7 +287,7 @@ describe('visited-tabs lifecycle', () => {
       // Safe direction: the open tab is seeded visited.
       expect(tracker.getVisitedTabIds()).toContain(1);
     } finally {
-      browser.storage.local.get = realGet;
+      vi.mocked(mockedBrowser.storage.local.get).mockRestore();
     }
   });
 
@@ -199,7 +300,7 @@ describe('visited-tabs lifecycle', () => {
   });
 
   it('removeTab drops the tab from the visited set', async () => {
-    const tracker = await load([{ id: 5, active: false, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(5, false, 'https://a.com')]);
     await tracker.initTracker();
     await tracker.markVisited(5);
 
@@ -210,7 +311,7 @@ describe('visited-tabs lifecycle', () => {
   it('init prunes visited ids whose tabs are no longer open', async () => {
     store['visitedTabs'] = [5, 99]; // 99 is gone
     store['tabTimes'] = { 5: Date.now() };
-    const tracker = await load([{ id: 5, active: false, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(5, false, 'https://a.com')]);
     await tracker.initTracker();
 
     expect(tracker.getVisitedTabIds()).toEqual([5]);
@@ -221,8 +322,8 @@ describe('visited-tabs lifecycle', () => {
     setSettings({ reprotectRestoredTabs: false });
 
     const tracker = await load([
-      { id: 1, active: false, url: 'https://a.com' },
-      { id: 2, active: false, url: 'https://b.com' },
+      fakeTab(1, false, 'https://a.com'),
+      fakeTab(2, false, 'https://b.com'),
     ]);
 
     await tracker.resetTimersForNewSession(/* freshInstall */ false);
@@ -236,8 +337,8 @@ describe('visited-tabs lifecycle', () => {
     setSettings({ reprotectRestoredTabs: true });
 
     const tracker = await load([
-      { id: 1, active: false, url: 'https://a.com' },
-      { id: 2, active: false, url: 'https://b.com' },
+      fakeTab(1, false, 'https://a.com'),
+      fakeTab(2, false, 'https://b.com'),
     ]);
 
     await tracker.resetTimersForNewSession(/* freshInstall */ false);
@@ -248,9 +349,17 @@ describe('visited-tabs lifecycle', () => {
   it('fresh install always seeds visited even with reprotectRestoredTabs on', async () => {
     store['tabTimes'] = { 1: Date.now() };
     setSettings({ reprotectRestoredTabs: true });
-    const tracker = await load([{ id: 1, active: false, url: 'https://a.com' }]);
+    const tracker = await load([fakeTab(1, false, 'https://a.com')]);
     await tracker.resetTimersForNewSession(/* freshInstall */ true);
 
     expect(tracker.getVisitedTabIds()).toContain(1);
   });
 });
+
+function isTimerWrite(value: unknown): value is Record<string, FakeStoredValue> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return 'tabTimes' in value;
+}

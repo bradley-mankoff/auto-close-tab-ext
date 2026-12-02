@@ -5,33 +5,66 @@
  * to a high stage, skipping all intermediate steps.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
 // --- Mock browser.storage.local as a simple in-memory store ---
 
-const store: Record<string, unknown> = {};
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
 
-// Clone on get/set to mimic real browser.storage.local serialization boundary
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const store: Record<string, FakeStoredValue> = {};
+
+function isStringKey(value: string | Array<string> | Record<string, FakeStoredValue> | null): value is string {
+  return typeof value === 'string';
+}
+
+function isNumberRecord(value: FakeStoredValue | undefined): value is Record<number, number> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  for (const entry of Object.values(value)) {
+    if (typeof entry !== 'number') {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: string | Array<string> | Record<string, unknown> | null) => {
-          if (keys === null) {return clone(store);}
+        get: vi.fn(async (keys: string | Array<string> | Record<string, FakeStoredValue> | null) => {
+          if (keys === null) {
+            return structuredClone(store);
+          }
 
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
           for (const k of keyList) {
-            if (k in store) {result[k] = clone(store[k]);}
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
           }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
           for (const [k, v] of Object.entries(items)) {
-            store[k] = clone(v);
+            store[k] = structuredClone(v);
           }
         }),
       },
@@ -48,7 +81,9 @@ describe('tab-tracker flush on activation', () => {
   beforeEach(() => {
     // Clear store and module cache before each test. This is an in-session SW
     // recycle (not a browser restart), so init preserves the persisted timers.
-    for (const key of Object.keys(store)) {delete store[key];}
+    for (const key of Object.keys(store)) {
+      delete store[key];
+    }
 
     vi.resetModules();
   });
@@ -65,11 +100,11 @@ describe('tab-tracker flush on activation', () => {
 
     // Dynamically import so the mock is applied
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
+    const mockedBrowser = (await import('webextension-polyfill')).default;
 
     // Simulate a single open tab so init doesn't prune our test tab
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 42, active: true, pinned: false, url: 'https://example.com' } as any,
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 42, active: true, pinned: false, url: 'https://example.com' }),
     ]);
 
     await tracker.initTracker();
@@ -87,12 +122,20 @@ describe('tab-tracker flush on activation', () => {
 
     // NOW: simulate MV3 service worker death + restart
     // The key question: was the activation persisted to storage?
-    const storedTimes = store['tabTimes'] as Record<number, number>;
-    const storedStages = store['tabStages'] as Record<number, number>;
+    const storedTimesRaw = store['tabTimes'];
+    const storedStagesRaw = store['tabStages'];
+
+    if (!isNumberRecord(storedTimesRaw)) {
+      throw new Error('expected tabTimes to persist as a number record');
+    }
+
+    if (!isNumberRecord(storedStagesRaw)) {
+      throw new Error('expected tabStages to persist as a number record');
+    }
 
     // THIS IS THE BUG: storage still has the OLD values because flush was never called
     // After the fix, these should reflect the activation reset
-    expect(storedTimes[42]).toBe(timeAfterActivation);  // FAILS before fix — still OLD_TIME
-    expect(storedStages[42]).toBe(0);                     // FAILS before fix — still 3
+    expect(storedTimesRaw[42]).toBe(timeAfterActivation);  // FAILS before fix — still OLD_TIME
+    expect(storedStagesRaw[42]).toBe(0);                     // FAILS before fix — still 3
   });
 });

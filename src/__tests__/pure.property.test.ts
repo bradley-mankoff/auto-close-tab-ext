@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import * as fc from 'fast-check';
+import {
+  array as fcArray,
+  assert as fcAssert,
+  constant as fcConstant,
+  constantFrom as fcConstantFrom,
+  double as fcDouble,
+  integer as fcInteger,
+  nat as fcNat,
+  oneof as fcOneof,
+  property as fcProperty,
+  record as fcRecord,
+  string as fcString,
+  stringMatching as fcStringMatching,
+  tuple as fcTuple,
+} from 'fast-check';
 import {
   computeAgingStage,
   shouldClose,
@@ -13,35 +27,59 @@ import {
   defaultFavicon,
   sortGraveyard,
 } from '../shared/pure';
-import type { GraveyardEntry } from '../shared/types';
+import type { GraveyardEntry, Settings } from '../shared/types';
 
 // --- Custom generators ---
 
-const posFloat = fc.double({ min: 0.001, max: 1e9, noNaN: true, noDefaultInfinity: true });
-const nonNegFloat = fc.double({ min: 0, max: 1e9, noNaN: true, noDefaultInfinity: true });
+const posFloat = fcDouble({ min: 0.001, max: 1e9, noNaN: true, noDefaultInfinity: true });
+const nonNegFloat = fcDouble({ min: 0, max: 1e9, noNaN: true, noDefaultInfinity: true });
 
-const domainLabel = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
+function formatTimeValueOf(value: string): number {
+  if (value === 'just now') {
+    return 0;
+  }
+
+  return Number.parseInt(value, 10);
+}
+
+function formatTimeUnitOf(value: string): number {
+  if (value === 'just now') {
+    return 0;
+  }
+
+  if (value.includes('m ago')) {
+    return 1;
+  }
+
+  if (value.includes('h ago')) {
+    return 2;
+  }
+
+  return 3; // d ago
+}
+
+const domainLabel = fcStringMatching(/^[a-z][a-z0-9]{0,7}$/);
 
 // Force at least 2 labels to avoid single-label hostnames being resolved to IPs (e.g., "0" → "0.0.0.0")
-const hostname = fc.tuple(domainLabel, domainLabel).map(([a, b]) => `${a}.${b}`);
+const hostname = fcTuple(domainLabel, domainLabel).map(([a, b]) => `${a}.${b}`);
 
 const KNOWN_PREFIXES = ['\u23f3 ', '\ud83d\udca4 ', '\ud83d\udc7b '];
 
-const plainTitle = fc.string({ minLength: 0, maxLength: 50 }).filter(
+const plainTitle = fcString({ minLength: 0, maxLength: 50 }).filter(
   s => !KNOWN_PREFIXES.some(p => s.startsWith(p))
 );
 
-const agingPrefix = fc.constantFrom(...KNOWN_PREFIXES);
+const agingPrefix = fcConstantFrom(...KNOWN_PREFIXES);
 
 // ============================================================
 // computeAgingStage
 // ============================================================
 describe('computeAgingStage properties', () => {
   it('always returns a valid stage (0-4)', () => {
-    fc.assert(
-      fc.property(
-        fc.double({ noNaN: true, noDefaultInfinity: true }),
-        fc.double({ noNaN: true, noDefaultInfinity: true }),
+    fcAssert(
+      fcProperty(
+        fcDouble({ noNaN: true, noDefaultInfinity: true }),
+        fcDouble({ noNaN: true, noDefaultInfinity: true }),
         (elapsed, timeout) => {
           const stage = computeAgingStage(elapsed, timeout);
           expect([0, 1, 2, 3, 4]).toContain(stage);
@@ -51,8 +89,8 @@ describe('computeAgingStage properties', () => {
   });
 
   it('is monotonic: more elapsed time => higher or equal stage', () => {
-    fc.assert(
-      fc.property(posFloat, nonNegFloat, nonNegFloat, (timeout, a, b) => {
+    fcAssert(
+      fcProperty(posFloat, nonNegFloat, nonNegFloat, (timeout, a, b) => {
         const lo = Math.min(a, b);
         const hi = Math.max(a, b);
         expect(computeAgingStage(lo, timeout)).toBeLessThanOrEqual(
@@ -63,9 +101,9 @@ describe('computeAgingStage properties', () => {
   });
 
   it('returns 0 for non-positive elapsed or timeout', () => {
-    fc.assert(
-      fc.property(
-        fc.double({ min: -1e9, max: 0, noNaN: true, noDefaultInfinity: true }),
+    fcAssert(
+      fcProperty(
+        fcDouble({ min: -1e9, max: 0, noNaN: true, noDefaultInfinity: true }),
         posFloat,
         (nonPos, pos) => {
           expect(computeAgingStage(nonPos, pos)).toBe(0);
@@ -76,8 +114,8 @@ describe('computeAgingStage properties', () => {
   });
 
   it('returns 4 when elapsed >= timeout (both positive)', () => {
-    fc.assert(
-      fc.property(posFloat, posFloat, (base, extra) => {
+    fcAssert(
+      fcProperty(posFloat, posFloat, (base, extra) => {
         const timeout = base;
         const elapsed = base + extra;
         expect(computeAgingStage(elapsed, timeout)).toBe(4);
@@ -86,8 +124,8 @@ describe('computeAgingStage properties', () => {
   });
 
   it('returns 4 when elapsed EXACTLY equals timeout', () => {
-    fc.assert(
-      fc.property(posFloat, (timeout) => {
+    fcAssert(
+      fcProperty(posFloat, (timeout) => {
         expect(computeAgingStage(timeout, timeout)).toBe(4);
       })
     );
@@ -95,10 +133,10 @@ describe('computeAgingStage properties', () => {
 
   it('matches oracle: stage = min(4, floor(ratio * 5))', () => {
     // Use a ratio-based approach to avoid min>max constraint issues
-    fc.assert(
-      fc.property(
-        fc.double({ min: 1, max: 1e9, noNaN: true, noDefaultInfinity: true }),
-        fc.double({ min: 0.01, max: 0.99, noNaN: true, noDefaultInfinity: true }),
+    fcAssert(
+      fcProperty(
+        fcDouble({ min: 1, max: 1e9, noNaN: true, noDefaultInfinity: true }),
+        fcDouble({ min: 0.01, max: 0.99, noNaN: true, noDefaultInfinity: true }),
         (timeout, ratio) => {
           const elapsed = timeout * ratio;
 
@@ -117,9 +155,9 @@ describe('computeAgingStage properties', () => {
 // ============================================================
 describe('shouldClose properties', () => {
   it('agrees with computeAgingStage at the boundary', () => {
-    fc.assert(
-      fc.property(
-        fc.double({ noNaN: true, noDefaultInfinity: true }),
+    fcAssert(
+      fcProperty(
+        fcDouble({ noNaN: true, noDefaultInfinity: true }),
         posFloat,
         (elapsed, timeout) => {
           if (shouldClose(elapsed, timeout)) {
@@ -138,8 +176,8 @@ describe('shouldClose properties', () => {
   });
 
   it('is a threshold: once true, stays true with more time', () => {
-    fc.assert(
-      fc.property(posFloat, nonNegFloat, nonNegFloat, (timeout, elapsed, delta) => {
+    fcAssert(
+      fcProperty(posFloat, nonNegFloat, nonNegFloat, (timeout, elapsed, delta) => {
         if (shouldClose(elapsed, timeout)) {
           expect(shouldClose(elapsed + delta, timeout)).toBe(true);
         }
@@ -148,8 +186,8 @@ describe('shouldClose properties', () => {
   });
 
   it('boundary: exactly at timeout is true, one ms before is false', () => {
-    fc.assert(
-      fc.property(fc.nat({ max: 1_000_000_000 }).filter(t => t > 1), (timeout) => {
+    fcAssert(
+      fcProperty(fcNat({ max: 1_000_000_000 }).filter(t => t > 1), (timeout) => {
         expect(shouldClose(timeout, timeout)).toBe(true);
         expect(shouldClose(timeout - 1, timeout)).toBe(false);
       })
@@ -162,25 +200,25 @@ describe('shouldClose properties', () => {
 // ============================================================
 describe('isDomainWhitelisted properties', () => {
   it('exact domain always matches whitelist containing it', () => {
-    fc.assert(
-      fc.property(hostname, fc.array(hostname, { maxLength: 5 }), (domain, others) => {
+    fcAssert(
+      fcProperty(hostname, fcArray(hostname, { maxLength: 5 }), (domain, others) => {
         expect(isDomainWhitelisted(domain, [...others, domain])).toBe(true);
       })
     );
   });
 
   it('subdomain matches parent in whitelist', () => {
-    fc.assert(
-      fc.property(hostname, hostname, (sub, parent) => {
+    fcAssert(
+      fcProperty(hostname, hostname, (sub, parent) => {
         expect(isDomainWhitelisted(sub + '.' + parent, [parent])).toBe(true);
       })
     );
   });
 
   it('no false positive on partial suffix (no dot separator)', () => {
-    fc.assert(
-      fc.property(
-        fc.stringMatching(/^[a-z]{1,5}$/),
+    fcAssert(
+      fcProperty(
+        fcStringMatching(/^[a-z]{1,5}$/),
         hostname,
         (prefix, domain) => {
           // "notgithub.com" should NOT match "github.com"
@@ -191,16 +229,16 @@ describe('isDomainWhitelisted properties', () => {
   });
 
   it('empty whitelist never matches', () => {
-    fc.assert(
-      fc.property(fc.string(), (h) => {
+    fcAssert(
+      fcProperty(fcString(), (h) => {
         expect(isDomainWhitelisted(h, [])).toBe(false);
       })
     );
   });
 
   it('adding to whitelist never revokes existing match', () => {
-    fc.assert(
-      fc.property(hostname, hostname, fc.array(hostname, { maxLength: 5 }), (h, extra, list) => {
+    fcAssert(
+      fcProperty(hostname, hostname, fcArray(hostname, { maxLength: 5 }), (h, extra, list) => {
         if (isDomainWhitelisted(h, list)) {
           expect(isDomainWhitelisted(h, [...list, extra])).toBe(true);
         }
@@ -214,9 +252,9 @@ describe('isDomainWhitelisted properties', () => {
 // ============================================================
 describe('extractDomain properties', () => {
   it('round-trip: extracting from constructed URL gives original hostname', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom('http', 'https'),
+    fcAssert(
+      fcProperty(
+        fcConstantFrom('http', 'https'),
         hostname,
         (scheme, host) => {
           const url = `${scheme}://${host}/page`;
@@ -227,17 +265,17 @@ describe('extractDomain properties', () => {
   });
 
   it('never throws, always returns string', () => {
-    fc.assert(
-      fc.property(fc.oneof(fc.string(), fc.constant(undefined)), (input) => {
+    fcAssert(
+      fcProperty(fcOneof(fcString(), fcConstant(undefined)), (input) => {
         const result = extractDomain(input);
-        expect(typeof result).toBe('string');
+        expect(result).toBeTypeOf('string');
       })
     );
   });
 
   it('falsy input returns empty string', () => {
-    fc.assert(
-      fc.property(fc.constantFrom(undefined, ''), (input) => {
+    fcAssert(
+      fcProperty(fcConstantFrom(undefined, ''), (input) => {
         expect(extractDomain(input)).toBe('');
       })
     );
@@ -255,10 +293,10 @@ describe('extractDomain properties', () => {
 // ============================================================
 describe('isRestrictedUrl properties', () => {
   it('all restricted prefixes with any suffix are restricted', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom('chrome://', 'about:', 'chrome-extension://', 'moz-extension://'),
-        fc.string(),
+    fcAssert(
+      fcProperty(
+        fcConstantFrom('chrome://', 'about:', 'chrome-extension://', 'moz-extension://'),
+        fcString(),
         (prefix, suffix) => {
           expect(isRestrictedUrl(prefix + suffix)).toBe(true);
         }
@@ -267,10 +305,10 @@ describe('isRestrictedUrl properties', () => {
   });
 
   it('http/https URLs are never restricted', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom('http://', 'https://'),
-        fc.string(),
+    fcAssert(
+      fcProperty(
+        fcConstantFrom('http://', 'https://'),
+        fcString(),
         (scheme, rest) => {
           expect(isRestrictedUrl(scheme + rest)).toBe(false);
         }
@@ -287,11 +325,11 @@ describe('isRestrictedUrl properties', () => {
 // isTabImmune
 // ============================================================
 describe('isTabImmune properties', () => {
-  const emptySettings = { minTabCount: 0, whitelistedDomains: [] as Array<string> };
+  const emptySettings: Pick<Settings, 'minTabCount' | 'whitelistedDomains'> = { minTabCount: 0, whitelistedDomains: [] };
 
   it('pinned tab is always immune', () => {
-    fc.assert(
-      fc.property(fc.nat(), fc.nat(), hostname, (id, activeId, host) => {
+    fcAssert(
+      fcProperty(fcNat(), fcNat(), hostname, (id, activeId, host) => {
         const tab = { id, pinned: true, audible: false, url: `https://${host}/` };
         expect(isTabImmune(tab, activeId + 1000, 100, emptySettings)).toBe(true);
       })
@@ -299,8 +337,8 @@ describe('isTabImmune properties', () => {
   });
 
   it('audible tab is always immune', () => {
-    fc.assert(
-      fc.property(fc.nat(), hostname, (id, host) => {
+    fcAssert(
+      fcProperty(fcNat(), hostname, (id, host) => {
         const tab = { id, pinned: false, audible: true, url: `https://${host}/` };
         expect(isTabImmune(tab, id + 1, 100, emptySettings)).toBe(true);
       })
@@ -308,8 +346,8 @@ describe('isTabImmune properties', () => {
   });
 
   it('active tab is always immune', () => {
-    fc.assert(
-      fc.property(fc.nat(), hostname, (id, host) => {
+    fcAssert(
+      fcProperty(fcNat(), hostname, (id, host) => {
         const tab = { id, pinned: false, audible: false, url: `https://${host}/` };
         expect(isTabImmune(tab, id, 100, emptySettings)).toBe(true);
       })
@@ -317,9 +355,9 @@ describe('isTabImmune properties', () => {
   });
 
   it('below minTabCount is always immune', () => {
-    fc.assert(
-      fc.property(
-        fc.nat({ max: 50 }),
+    fcAssert(
+      fcProperty(
+        fcNat({ max: 50 }),
         hostname,
         (minCount, host) => {
           const tab = { id: 999, pinned: false, audible: false, url: `https://${host}/` };
@@ -331,8 +369,8 @@ describe('isTabImmune properties', () => {
   });
 
   it('whitelisted domain tab is immune', () => {
-    fc.assert(
-      fc.property(hostname, (domain) => {
+    fcAssert(
+      fcProperty(hostname, (domain) => {
         const tab = { id: 999, pinned: false, audible: false, url: `https://${domain}/page` };
         expect(isTabImmune(tab, 0, 100, { minTabCount: 0, whitelistedDomains: [domain] })).toBe(true);
       })
@@ -340,9 +378,9 @@ describe('isTabImmune properties', () => {
   });
 
   it('restricted URL tab is immune', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom('chrome://settings', 'about:blank', 'chrome-extension://x/y', 'moz-extension://z/w'),
+    fcAssert(
+      fcProperty(
+        fcConstantFrom('chrome://settings', 'about:blank', 'chrome-extension://x/y', 'moz-extension://z/w'),
         (url) => {
           const tab = { id: 999, pinned: false, audible: false, url };
           expect(isTabImmune(tab, 0, 100, emptySettings)).toBe(true);
@@ -354,8 +392,8 @@ describe('isTabImmune properties', () => {
   it('tab with URL but empty whitelist is NOT immune (kills guard mutation)', () => {
     // Targets: if (tab.url && domains.length > 0) mutated to if (true) or if (tab.url || ...)
     // When whitelist is empty, even with a valid URL, tab should not be immune via whitelist path
-    fc.assert(
-      fc.property(hostname, (host) => {
+    fcAssert(
+      fcProperty(hostname, (host) => {
         const tab = { id: 999, pinned: false, audible: false, url: `https://${host}.test/page` };
         expect(isTabImmune(tab, 0, 100, { minTabCount: 0, whitelistedDomains: [] })).toBe(false);
       })
@@ -364,8 +402,8 @@ describe('isTabImmune properties', () => {
 
   it('tab with no URL but non-empty whitelist is NOT immune', () => {
     // Targets: if (tab.url && domains.length > 0) mutated to if (true) or (... || ...)
-    fc.assert(
-      fc.property(hostname, (domain) => {
+    fcAssert(
+      fcProperty(hostname, (domain) => {
         const tab = { id: 999, pinned: false, audible: false }; // no url
         expect(isTabImmune(tab, 0, 100, { minTabCount: 0, whitelistedDomains: [domain] })).toBe(false);
       })
@@ -373,10 +411,10 @@ describe('isTabImmune properties', () => {
   });
 
   it('normal tab with no privileges is NOT immune', () => {
-    fc.assert(
-      fc.property(
-        fc.nat({ max: 1000 }),
-        fc.integer({ min: 2, max: 50 }),
+    fcAssert(
+      fcProperty(
+        fcNat({ max: 1000 }),
+        fcInteger({ min: 2, max: 50 }),
         hostname,
         (tabId, minCount, host) => {
           const tab = {
@@ -403,16 +441,16 @@ describe('isTabImmune properties', () => {
 // ============================================================
 describe('stripAgingPrefix properties', () => {
   it('round-trip: prefix + plainTitle strips back to plainTitle', () => {
-    fc.assert(
-      fc.property(agingPrefix, plainTitle, (prefix, title) => {
+    fcAssert(
+      fcProperty(agingPrefix, plainTitle, (prefix, title) => {
         expect(stripAgingPrefix(prefix + title)).toBe(title);
       })
     );
   });
 
   it('idempotent on plain titles', () => {
-    fc.assert(
-      fc.property(plainTitle, (title) => {
+    fcAssert(
+      fcProperty(plainTitle, (title) => {
         const once = stripAgingPrefix(title);
         const twice = stripAgingPrefix(once);
         expect(twice).toBe(once);
@@ -421,8 +459,8 @@ describe('stripAgingPrefix properties', () => {
   });
 
   it('reaches fixpoint within 3 applications on any input', () => {
-    fc.assert(
-      fc.property(fc.string(), (title) => {
+    fcAssert(
+      fcProperty(fcString(), (title) => {
         const s1 = stripAgingPrefix(title);
         const s2 = stripAgingPrefix(s1);
         const s3 = stripAgingPrefix(s2);
@@ -433,8 +471,8 @@ describe('stripAgingPrefix properties', () => {
   });
 
   it('result of prefix+plainTitle never starts with known prefix', () => {
-    fc.assert(
-      fc.property(agingPrefix, plainTitle, (prefix, title) => {
+    fcAssert(
+      fcProperty(agingPrefix, plainTitle, (prefix, title) => {
         const result = stripAgingPrefix(prefix + title);
 
         for (const p of KNOWN_PREFIXES) {
@@ -450,10 +488,10 @@ describe('stripAgingPrefix properties', () => {
 // ============================================================
 describe('capGraveyard properties', () => {
   it('output length = min(input.length, maxSize), 0 = unlimited', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { maxLength: 100 }),
-        fc.nat({ max: 100 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { maxLength: 100 }),
+        fcNat({ max: 100 }),
         (entries, maxSize) => {
           const result = capGraveyard(entries, maxSize);
 
@@ -468,10 +506,10 @@ describe('capGraveyard properties', () => {
   });
 
   it('is idempotent', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { maxLength: 50 }),
-        fc.nat({ max: 50 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { maxLength: 50 }),
+        fcNat({ max: 50 }),
         (entries, maxSize) => {
           const once = capGraveyard(entries, maxSize);
           const twice = capGraveyard(once, maxSize);
@@ -482,10 +520,10 @@ describe('capGraveyard properties', () => {
   });
 
   it('result is a prefix of input (order preserved)', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { maxLength: 50 }),
-        fc.nat({ max: 50 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { maxLength: 50 }),
+        fcNat({ max: 50 }),
         (entries, maxSize) => {
           const result = capGraveyard(entries, maxSize);
 
@@ -498,9 +536,9 @@ describe('capGraveyard properties', () => {
   });
 
   it('exact boundary: length == maxSize returns same reference (kills <= vs < mutation)', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { minLength: 1, maxLength: 50 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { minLength: 1, maxLength: 50 }),
         (entries) => {
           // When entries.length exactly equals maxSize, should return same reference (no slicing)
           const result = capGraveyard(entries, entries.length);
@@ -512,9 +550,9 @@ describe('capGraveyard properties', () => {
   });
 
   it('returns same reference when within limit', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { maxLength: 20 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { maxLength: 20 }),
         (entries) => {
           const maxSize = entries.length + 10;
           const result = capGraveyard(entries, maxSize);
@@ -525,11 +563,11 @@ describe('capGraveyard properties', () => {
   });
 
   it('monotonic in maxSize: bigger limit => more entries (excluding 0=unlimited)', () => {
-    fc.assert(
-      fc.property(
-        fc.array(fc.nat(), { maxLength: 50 }),
-        fc.integer({ min: 1, max: 50 }),
-        fc.integer({ min: 1, max: 50 }),
+    fcAssert(
+      fcProperty(
+        fcArray(fcNat(), { maxLength: 50 }),
+        fcInteger({ min: 1, max: 50 }),
+        fcInteger({ min: 1, max: 50 }),
         (entries, a, b) => {
           const lo = Math.min(a, b);
           const hi = Math.max(a, b);
@@ -547,11 +585,11 @@ describe('capGraveyard properties', () => {
 // ============================================================
 describe('formatTime properties', () => {
   it('always returns a non-empty string', () => {
-    fc.assert(
-      fc.property(fc.nat({ max: 2_000_000_000 }), (offset) => {
+    fcAssert(
+      fcProperty(fcNat({ max: 2_000_000_000 }), (offset) => {
         const timestamp = Date.now() - offset;
         const result = formatTime(timestamp);
-        expect(typeof result).toBe('string');
+        expect(result).toBeTypeOf('string');
         expect(result.length).toBeGreaterThan(0);
       })
     );
@@ -592,8 +630,8 @@ describe('formatTime properties', () => {
   });
 
   it('output matches one of the valid patterns', () => {
-    fc.assert(
-      fc.property(fc.nat({ max: 100_000_000 }), (offset) => {
+    fcAssert(
+      fcProperty(fcNat({ max: 100_000_000 }), (offset) => {
         const result = formatTime(Date.now() - offset);
         const validPattern = /^(just now|\d+m ago|\d+h ago|\d+d ago)$/;
         expect(result).toMatch(validPattern);
@@ -602,39 +640,22 @@ describe('formatTime properties', () => {
   });
 
   it('monotonic: older timestamps produce higher or equal numeric values', () => {
-    fc.assert(
-      fc.property(
-        fc.nat({ max: 100_000_000 }),
-        fc.nat({ max: 100_000_000 }),
+    fcAssert(
+      fcProperty(
+        fcNat({ max: 100_000_000 }),
+        fcNat({ max: 100_000_000 }),
         (a, b) => {
           const now = Date.now();
           const newer = formatTime(now - Math.min(a, b));
           const older = formatTime(now - Math.max(a, b));
 
-          // Extract numeric part (0 for "just now")
-          const numOf = (s: string) => {
-            if (s === 'just now') {return 0;}
-
-            return Number.parseInt(s);
-          };
-
-          const unitOf = (s: string) => {
-            if (s === 'just now') {return 0;}
-
-            if (s.includes('m ago')) {return 1;}
-
-            if (s.includes('h ago')) {return 2;}
-
-            return 3; // d ago
-          };
-
-          const olderUnit = unitOf(older);
-          const newerUnit = unitOf(newer);
+          const olderUnit = formatTimeUnitOf(older);
+          const newerUnit = formatTimeUnitOf(newer);
 
           if (olderUnit !== newerUnit) {
             expect(olderUnit).toBeGreaterThanOrEqual(newerUnit);
           } else {
-            expect(numOf(older)).toBeGreaterThanOrEqual(numOf(newer));
+            expect(formatTimeValueOf(older)).toBeGreaterThanOrEqual(formatTimeValueOf(newer));
           }
         }
       )
@@ -647,9 +668,9 @@ describe('formatTime properties', () => {
 // ============================================================
 describe('defaultFavicon properties', () => {
   it('returns URL ending with /favicon.ico for valid URLs', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom('http', 'https'),
+    fcAssert(
+      fcProperty(
+        fcConstantFrom('http', 'https'),
         hostname,
         (scheme, host) => {
           const result = defaultFavicon(`${scheme}://${host}/page`);
@@ -661,9 +682,9 @@ describe('defaultFavicon properties', () => {
   });
 
   it('returns empty string for invalid URLs', () => {
-    fc.assert(
-      fc.property(
-        fc.string().filter(s => {
+    fcAssert(
+      fcProperty(
+        fcString().filter(s => {
           try { new URL(s);
 
  return false; } catch { return true; }
@@ -676,10 +697,10 @@ describe('defaultFavicon properties', () => {
   });
 
   it('never throws', () => {
-    fc.assert(
-      fc.property(fc.string(), (input) => {
+    fcAssert(
+      fcProperty(fcString(), (input) => {
         const result = defaultFavicon(input);
-        expect(typeof result).toBe('string');
+        expect(result).toBeTypeOf('string');
       })
     );
   });
@@ -689,21 +710,21 @@ describe('defaultFavicon properties', () => {
 // sortGraveyard
 // ============================================================
 
-const graveyardEntry = fc.record<GraveyardEntry>({
-  id: fc.string({ minLength: 1, maxLength: 10 }),
-  url: fc.constantFrom('https://a.com', 'https://b.com', 'https://c.com', 'https://z.com'),
-  title: fc.constantFrom('Alpha', 'Beta', 'Gamma', 'Zeta', 'Omega'),
-  faviconUrl: fc.constant(''),
-  closedAt: fc.nat({ max: 2_000_000_000 }),
-  domain: fc.constantFrom('a.com', 'b.com', 'c.com', 'z.com'),
+const graveyardEntry = fcRecord<GraveyardEntry>({
+  id: fcString({ minLength: 1, maxLength: 10 }),
+  url: fcConstantFrom('https://a.com', 'https://b.com', 'https://c.com', 'https://z.com'),
+  title: fcConstantFrom('Alpha', 'Beta', 'Gamma', 'Zeta', 'Omega'),
+  faviconUrl: fcConstant(''),
+  closedAt: fcNat({ max: 2_000_000_000 }),
+  domain: fcConstantFrom('a.com', 'b.com', 'c.com', 'z.com'),
 });
 
 describe('sortGraveyard properties', () => {
   it('preserves length', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { maxLength: 20 }),
-        fc.constantFrom('recent' as const, 'domain' as const, 'alpha' as const),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { maxLength: 20 }),
+        fcConstantFrom('recent' as const, 'domain' as const, 'alpha' as const),
         (entries, mode) => {
           expect(sortGraveyard(entries, mode).length).toBe(entries.length);
         }
@@ -712,10 +733,10 @@ describe('sortGraveyard properties', () => {
   });
 
   it('does not mutate original array', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { minLength: 1, maxLength: 20 }),
-        fc.constantFrom('recent' as const, 'domain' as const, 'alpha' as const),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { minLength: 1, maxLength: 20 }),
+        fcConstantFrom('recent' as const, 'domain' as const, 'alpha' as const),
         (entries, mode) => {
           const copy = [...entries];
           sortGraveyard(entries, mode);
@@ -726,9 +747,9 @@ describe('sortGraveyard properties', () => {
   });
 
   it('recent: sorted by closedAt descending', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'recent');
 
@@ -741,9 +762,9 @@ describe('sortGraveyard properties', () => {
   });
 
   it('alpha: sorted by title ascending', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'alpha');
 
@@ -756,9 +777,9 @@ describe('sortGraveyard properties', () => {
   });
 
   it('domain: sorted by domain ascending, then closedAt descending within same domain', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'domain');
 
@@ -776,10 +797,10 @@ describe('sortGraveyard properties', () => {
   });
 
   it('idempotent: sorting twice gives same result', () => {
-    fc.assert(
-      fc.property(
-        fc.array(graveyardEntry, { maxLength: 20 }),
-        fc.constantFrom('recent' as const, 'domain' as const, 'alpha' as const),
+    fcAssert(
+      fcProperty(
+        fcArray(graveyardEntry, { maxLength: 20 }),
+        fcConstantFrom('recent' as const, 'domain' as const, 'alpha' as const),
         (entries, mode) => {
           const once = sortGraveyard(entries, mode);
           const twice = sortGraveyard(once, mode);
