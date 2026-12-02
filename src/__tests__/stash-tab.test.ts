@@ -4,19 +4,42 @@
  * the close notification with click-to-restore, and badge sync.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 import { stashTab, setupNotificationListener } from '../background/graveyard';
 
-const shared = vi.hoisted(() => ({
-  store: {} as Record<string, unknown>,
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+interface SharedState {
+  store: Record<string, FakeStoredValue>;
+  badgeText: string;
+  tabsById: Record<number, browser.Tabs.Tab>;
+  removed: Array<number>;
+  notifications: Array<{ id: string; options: { title: string; message: string } }>;
+  createdTabs: Array<{ url: string; active: boolean }>;
+  notificationClick: null | ((id: string) => Promise<void> | void);
+}
+
+const shared: SharedState = vi.hoisted((): SharedState => ({
+  store: {},
   badgeText: '',
   tabsById: {
-    7: { id: 7, url: 'https://example.com/page', title: 'Example Page', favIconUrl: '' },
-    9: { id: 9, url: 'about:blank', title: 'New Tab', favIconUrl: '' },
-  } as Record<number, Record<string, unknown>>,
-  removed: [] as Array<number>,
-  notifications: [] as Array<{ id: string; options: { title: string; message: string } }>,
-  createdTabs: [] as Array<{ url: string; active: boolean }>,
-  notificationClick: null as null | ((id: string) => Promise<void> | void),
+    7: { id: 7, index: 0, highlighted: false, active: false, pinned: false, incognito: false, url: 'https://example.com/page', title: 'Example Page', favIconUrl: '' },
+    9: { id: 9, index: 0, highlighted: false, active: false, pinned: false, incognito: false, url: 'about:blank', title: 'New Tab', favIconUrl: '' },
+  },
+  removed: [],
+  notifications: [],
+  createdTabs: [],
+  notificationClick: null,
 }));
 
 vi.mock('webextension-polyfill', () => ({
@@ -36,7 +59,7 @@ vi.mock('webextension-polyfill', () => ({
       setBadgeBackgroundColor: vi.fn(async () => {}),
     },
     i18n: {
-      getMessage: (key: string) => ({ notifTabClosed: 'Tab closed' } as Record<string, string>)[key] ?? key,
+      getMessage: (key: string) => key === 'notifTabClosed' ? 'Tab closed' : key,
     },
     notifications: {
       create: vi.fn(async (id: string, options: { title: string; message: string }) => {
@@ -54,13 +77,15 @@ vi.mock('webextension-polyfill', () => ({
     storage: {
       local: {
         get: vi.fn(async (key: string | Array<string> | null) => {
-          if (key === null) {return { ...shared.store };}
+          if (key === null) {
+            return { ...shared.store };
+          }
 
           const keys = Array.isArray(key) ? key : [key];
 
           return Object.fromEntries(keys.map((k) => [k, shared.store[k]]));
         }),
-        set: vi.fn(async (obj: Record<string, unknown>) => { Object.assign(shared.store, obj); }),
+        set: vi.fn(async (obj: Record<string, FakeStoredValue>) => { Object.assign(shared.store, obj); }),
       },
     },
   },
@@ -71,12 +96,41 @@ vi.mock('../background/tab-tracker', () => ({
   isPaused: vi.fn(() => false),
 }));
 
-function entries(): Array<Record<string, unknown>> {
-  return (shared.store.graveyard as Array<Record<string, unknown>>) ?? [];
+function isGraveyardEntries(value: FakeStoredValue | undefined): value is Array<GraveyardEntry> {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) {
+      return false;
+    }
+
+    if (!('id' in entry) || !('url' in entry)) {
+      return false;
+    }
+
+    const id: unknown = entry.id;
+    const url: unknown = entry.url;
+
+    if (typeof id !== 'string' || typeof url !== 'string') {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function entries(): Array<GraveyardEntry> {
+  const graveyard = shared.store['graveyard'];
+
+  return isGraveyardEntries(graveyard) ? graveyard : [];
 }
 
 beforeEach(() => {
-  for (const k of Object.keys(shared.store)) {delete shared.store[k];}
+  for (const k of Object.keys(shared.store)) {
+    delete shared.store[k];
+  }
 
   shared.badgeText = '';
   shared.removed = [];
@@ -120,7 +174,7 @@ describe('stashTab', () => {
   it('leaves the tab open when it is already stashed', async () => {
     // The tab is open again (say, reopened by hand) while its URL is still in
     // the list; stashing it would add a duplicate, so nothing may close.
-    shared.store.graveyard = [{
+    shared.store['graveyard'] = [{
       id: 'stashed-earlier',
       url: 'https://example.com/page',
       title: 'Example Page',

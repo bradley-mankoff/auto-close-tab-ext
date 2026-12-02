@@ -3,35 +3,64 @@
  * freezes and resumes aging timers across the tab-tracker module.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
-const store: Record<string, unknown> = {};
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+const store: Record<string, FakeStoredValue> = {};
+
+type StorageKeys = string | Array<string> | Record<string, FakeStoredValue> | null;
+
+function isStringKey(value: StorageKeys): value is string {
+  return typeof value === 'string';
+}
+
+function isRemoveKeys(value: string | Array<string>): value is string {
+  return typeof value === 'string';
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: any) => {
-          if (keys === null) {return clone(store);}
+        get: vi.fn(async (keys: StorageKeys) => {
+          if (keys === null) {
+            return structuredClone(store);
+          }
 
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
           for (const k of keyList) {
-            if (k in store) {result[k] = clone(store[k]);}
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
           }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
           for (const [k, v] of Object.entries(items)) {
-            store[k] = clone(v);
+            store[k] = structuredClone(v);
           }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = typeof keys === 'string' ? [keys] : keys;
+          const list = isRemoveKeys(keys) ? [keys] : keys;
 
-          for (const k of list) {delete store[k];}
+          for (const k of list) {
+            delete store[k];
+          }
         }),
       },
     },
@@ -45,7 +74,9 @@ vi.mock('webextension-polyfill', () => ({
 
 describe('pause integration', () => {
   beforeEach(() => {
-    for (const key of Object.keys(store)) {delete store[key];}
+    for (const key of Object.keys(store)) {
+      delete store[key];
+    }
 
     vi.resetModules();
   });
@@ -61,10 +92,10 @@ describe('pause integration', () => {
     store['tabStages'] = { 1: 1, 2: 1 };
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 1, active: false, pinned: false, url: 'https://a.com' } as any,
-      { id: 2, active: true, pinned: false, url: 'https://b.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 1, active: false, pinned: false, url: 'https://a.com' }),
+      fromPartial<browser.Tabs.Tab>({ id: 2, active: true, pinned: false, url: 'https://b.com' }),
     ]);
 
     await tracker.initTracker();
@@ -73,7 +104,7 @@ describe('pause integration', () => {
     await tracker.setPause(true);
 
     expect(tracker.isPaused()).toBe(true);
-    expect(typeof store['pausedSince']).toBe('number');
+    expect(store['pausedSince']).toBeTypeOf('number');
   });
 
   it('setPause(false) shifts tabTimes by pause duration (preserving elapsed)', async () => {
@@ -87,9 +118,9 @@ describe('pause integration', () => {
     store['pausedSince'] = PAUSED_SINCE;
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 42, active: true, pinned: false, url: 'https://example.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 42, active: true, pinned: false, url: 'https://example.com' }),
     ]);
 
     await tracker.initTracker();
@@ -118,7 +149,9 @@ describe('pause integration', () => {
     await tracker.setPause(true);
     const firstPausedSince = store['pausedSince'];
 
-    await new Promise(r => setTimeout(r, 15));
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 15);
+    });
 
     await tracker.setPause(true);
     const secondPausedSince = store['pausedSince'];
@@ -165,9 +198,9 @@ describe('pause integration', () => {
     store['pausedSince'] = PAUSED_SINCE;
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 7, active: true, pinned: false, url: 'https://example.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 7, active: true, pinned: false, url: 'https://example.com' }),
     ]);
 
     await tracker.initTracker();
@@ -202,21 +235,23 @@ describe('pause integration', () => {
     store['tabStages'] = { 1: 0 };
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 1, active: true, pinned: false, url: 'https://x.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 1, active: true, pinned: false, url: 'https://x.com' }),
     ]);
     await tracker.initTracker();
 
     let observedIdleSinceAtPausedSinceWrite: number | null | 'not-seen' = 'not-seen';
-    vi.mocked(browser.storage.local.remove).mockImplementation(async (keys: any) => {
-      const list = typeof keys === 'string' ? [keys] : keys;
+    vi.mocked(mockedBrowser.storage.local.remove).mockImplementation(async (keys: string | Array<string>) => {
+      const list = isRemoveKeys(keys) ? [keys] : keys;
 
       if (list.includes('pausedSince')) {
         observedIdleSinceAtPausedSinceWrite = tracker.getIdleSinceInternal();
       }
 
-      for (const k of list) {delete store[k];}
+      for (const k of list) {
+        delete store[k];
+      }
     });
 
     await tracker.setPause(false);
@@ -244,9 +279,9 @@ describe('pause integration', () => {
     store['tabStages'] = { 1: 0 };
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 1, active: true, pinned: false, url: 'https://example.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 1, active: true, pinned: false, url: 'https://example.com' }),
     ]);
 
     await tracker.initTracker();

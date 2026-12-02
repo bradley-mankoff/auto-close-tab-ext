@@ -1,6 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { computeAgingStage, shouldClose, isDomainWhitelisted, extractDomain, isRestrictedUrl, isTabImmune, stripAgingPrefix, capGraveyard, expireGraveyardEntries, shiftTabTimes } from '../shared/pure';
 import type { TabProps } from '../shared/pure';
+import type { GraveyardEntry } from '../shared/types';
+
+function expireEntry(closedAt: number): GraveyardEntry {
+  return {
+    id: `id-${closedAt}`,
+    url: 'https://x.com',
+    title: 'X',
+    faviconUrl: '',
+    closedAt,
+    domain: 'x.com',
+  };
+}
 
 // --- computeAgingStage ---
 
@@ -272,20 +284,15 @@ describe('capGraveyard', () => {
 // --- expireGraveyardEntries ---
 
 describe('expireGraveyardEntries', () => {
-  const entry = (closedAt: number) => ({
-    id: `id-${closedAt}`, url: 'https://x.com', title: 'X',
-    faviconUrl: '', closedAt, domain: 'x.com',
-  });
-
   const DAY = 86_400_000;
 
   it('returns all entries when maxAgeDays is 0 (disabled)', () => {
-    const entries = [entry(100), entry(200)];
+    const entries = [expireEntry(100), expireEntry(200)];
     expect(expireGraveyardEntries(entries, 0, 1000)).toBe(entries); // same ref
   });
 
   it('returns all entries when maxAgeDays is negative', () => {
-    const entries = [entry(100)];
+    const entries = [expireEntry(100)];
     expect(expireGraveyardEntries(entries, -1, 1000)).toBe(entries);
   });
 
@@ -293,9 +300,9 @@ describe('expireGraveyardEntries', () => {
     const now = DAY * 10;
 
     const entries = [
-      entry(now - DAY * 2),  // 2 days old → keep (within 7 days)
-      entry(now - DAY * 8),  // 8 days old → remove
-      entry(now - DAY * 30), // 30 days old → remove
+      expireEntry(now - DAY * 2),  // 2 days old → keep (within 7 days)
+      expireEntry(now - DAY * 8),  // 8 days old → remove
+      expireEntry(now - DAY * 30), // 30 days old → remove
     ];
 
     const result = expireGraveyardEntries(entries, 7, now);
@@ -304,14 +311,14 @@ describe('expireGraveyardEntries', () => {
 
   it('keeps entries exactly at the cutoff boundary', () => {
     const now = DAY * 10;
-    const entries = [entry(now - DAY * 7)]; // exactly 7 days old
+    const entries = [expireEntry(now - DAY * 7)]; // exactly 7 days old
     const result = expireGraveyardEntries(entries, 7, now);
     expect(result).toEqual([entries[0]]); // closedAt === cutoff → >= passes
   });
 
   it('returns empty array when all entries are expired', () => {
     const now = DAY * 100;
-    const entries = [entry(DAY), entry(DAY * 2)];
+    const entries = [expireEntry(DAY), expireEntry(DAY * 2)];
     expect(expireGraveyardEntries(entries, 1, now)).toEqual([]);
   });
 

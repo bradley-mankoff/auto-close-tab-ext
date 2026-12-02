@@ -16,47 +16,78 @@
  *     absence safe (issue #1). The user's pause intent is preserved.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
-const store: Record<string, unknown> = {};
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+const store: Record<string, FakeStoredValue> = {};
 
 // storage.session: present marker == recycle in a live browser; cleared on
 // restart/update. Used by detectRecycle to classify the session.
-const sessionStore: Record<string, unknown> = {};
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+const sessionStore: Record<string, boolean> = {};
 
 let idleState: 'active' | 'idle' | 'locked' = 'active';
+
+type StorageGetKeys = Parameters<typeof browser.storage.local.get>[0];
+
+function isStringKey(value: StorageGetKeys): value is string {
+  return typeof value === 'string';
+}
+
+function isRemoveString(value: string | Array<string>): value is string {
+  return typeof value === 'string';
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: any) => {
-          if (keys === null) {return clone(store);}
+        get: vi.fn(async (keys: StorageGetKeys) => {
+          if (keys === null || keys === undefined) {
+            return structuredClone(store);
+          }
 
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
           for (const k of keyList) {
-            if (k in store) {result[k] = clone(store[k]);}
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
           }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
           for (const [k, v] of Object.entries(items)) {
-            store[k] = clone(v);
+            store[k] = structuredClone(v);
           }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = typeof keys === 'string' ? [keys] : keys;
+          const list = isRemoveString(keys) ? [keys] : keys;
 
-          for (const k of list) {delete store[k];}
+          for (const k of list) {
+            delete store[k];
+          }
         }),
       },
       session: {
         get: vi.fn(async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {})),
-        set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) {sessionStore[k] = v;}
+        set: vi.fn(async (items: Record<string, boolean>) => {
+          for (const [k, v] of Object.entries(items)) {
+            sessionStore[k] = v;
+          }
         }),
       },
     },
@@ -95,9 +126,9 @@ function seedTab(id: number, agoMs: number): number {
 
 async function loadTracker(tabId: number) {
   const tracker = await import('../background/tab-tracker');
-  const browser = (await import('webextension-polyfill')).default;
-  vi.mocked(browser.tabs.query).mockResolvedValue([
-    { id: tabId, active: true, pinned: false, url: 'https://example.com' } as any,
+  const mockedBrowser = (await import('webextension-polyfill')).default;
+  vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+    fromPartial<browser.Tabs.Tab>({ id: tabId, active: true, pinned: false, url: 'https://example.com' }),
   ]);
 
   return tracker;
@@ -144,10 +175,10 @@ describe('in-session start (service-worker recycle)', () => {
     store['tabStages'] = {};
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
+    const mockedBrowser = (await import('webextension-polyfill')).default;
     const la = Date.now() - 3 * MINUTE;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 9, active: false, pinned: false, url: 'https://a.com', lastAccessed: la } as any,
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 9, active: false, pinned: false, url: 'https://a.com', lastAccessed: la }),
     ]);
 
     await tracker.initTracker();
@@ -220,8 +251,8 @@ describe('in-session start (service-worker recycle)', () => {
   });
 
   it('survives a missing idle API (Safari without the idle permission)', async () => {
-    const browser = (await import('webextension-polyfill')).default;
-    (browser as any).idle = undefined;
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    Object.assign(mockedBrowser, { idle: undefined });
 
     const touched = seedTab(1, 10 * MINUTE);
 
@@ -295,9 +326,9 @@ describe('new-session reset (browser restart / fresh install)', () => {
     seedTab(1, 30 * DAY);
 
     const tracker = await import('../background/tab-tracker');
-    const browser = (await import('webextension-polyfill')).default;
-    vi.mocked(browser.tabs.query).mockResolvedValue([
-      { id: 1, active: false, pinned: false, url: 'https://a.com' } as any,
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+      fromPartial<browser.Tabs.Tab>({ id: 1, active: false, pinned: false, url: 'https://a.com' }),
     ]);
 
     await tracker.resetTimersForNewSession();
@@ -365,16 +396,16 @@ describe('session classification', () => {
 
       const { onAlarmFired } = await import('../background/timer-manager');
       const tracker = await import('../background/tab-tracker');
-      const browser = (await import('webextension-polyfill')).default;
-      vi.mocked(browser.tabs.query).mockResolvedValue([
-        { id: 1, active: false, pinned: false, url: 'https://a.com' } as any,
+      const mockedBrowser = (await import('webextension-polyfill')).default;
+      vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+        fromPartial<browser.Tabs.Tab>({ id: 1, active: false, pinned: false, url: 'https://a.com' }),
       ]);
 
       await tracker.initTracker(); // unclassifiedSince = 1000 (monotonic)
       expect(tracker.isSessionLive()).toBe(false);
 
       perf.mockReturnValue(1000 + 60_000); // past the 45s grace
-      await onAlarmFired({ name: 'aging-tabs-check' } as any);
+      await onAlarmFired(fromPartial<browser.Alarms.Alarm>({ name: 'aging-tabs-check' }));
 
       expect(tracker.isSessionLive()).toBe(true);
     } finally {
@@ -390,15 +421,15 @@ describe('session classification', () => {
 
       const { onAlarmFired } = await import('../background/timer-manager');
       const tracker = await import('../background/tab-tracker');
-      const browser = (await import('webextension-polyfill')).default;
-      vi.mocked(browser.tabs.query).mockResolvedValue([
-        { id: 1, active: false, pinned: false, url: 'https://a.com' } as any,
+      const mockedBrowser = (await import('webextension-polyfill')).default;
+      vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+        fromPartial<browser.Tabs.Tab>({ id: 1, active: false, pinned: false, url: 'https://a.com' }),
       ]);
 
       await tracker.initTracker();
 
       perf.mockReturnValue(1000 + 5000); // within the grace
-      await onAlarmFired({ name: 'aging-tabs-check' } as any);
+      await onAlarmFired(fromPartial<browser.Alarms.Alarm>({ name: 'aging-tabs-check' }));
 
       expect(tracker.isSessionLive()).toBe(false);
     } finally {
@@ -416,9 +447,9 @@ describe('session classification', () => {
 
       const { onAlarmFired } = await import('../background/timer-manager');
       const tracker = await import('../background/tab-tracker');
-      const browser = (await import('webextension-polyfill')).default;
-      vi.mocked(browser.tabs.query).mockResolvedValue([
-        { id: 1, active: false, pinned: false, url: 'https://a.com' } as any,
+      const mockedBrowser = (await import('webextension-polyfill')).default;
+      vi.mocked(mockedBrowser.tabs.query).mockResolvedValue([
+        fromPartial<browser.Tabs.Tab>({ id: 1, active: false, pinned: false, url: 'https://a.com' }),
       ]);
 
       const realNow = Date.now();
@@ -428,7 +459,7 @@ describe('session classification', () => {
       // Wall clock corrected an hour backward; monotonic clock still advanced.
       dateSpy.mockReturnValue(realNow - 3_600_000);
       perf.mockReturnValue(1000 + 60_000);
-      await onAlarmFired({ name: 'aging-tabs-check' } as any);
+      await onAlarmFired(fromPartial<browser.Alarms.Alarm>({ name: 'aging-tabs-check' }));
 
       expect(tracker.isSessionLive()).toBe(true);
     } finally {
@@ -438,8 +469,8 @@ describe('session classification', () => {
   });
 
   it('falls back to live when storage.session is unavailable', async () => {
-    const browser = (await import('webextension-polyfill')).default;
-    (browser.storage as any).session = undefined;
+    const mockedBrowser = (await import('webextension-polyfill')).default;
+    Object.assign(mockedBrowser.storage, { session: undefined });
     seedTab(1, 5 * MINUTE);
 
     const tracker = await loadTracker(1);

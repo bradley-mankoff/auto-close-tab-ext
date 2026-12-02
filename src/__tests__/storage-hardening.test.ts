@@ -3,34 +3,88 @@
  * Regression coverage for NaN bypass + corrupt-storage + import validation.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { Settings } from '../shared/types';
+import { fromAny } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
-const store: Record<string, unknown> = {};
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+const store: Record<string, FakeStoredValue> = {};
+
+type StorageGetKeys = Parameters<typeof browser.storage.local.get>[0];
+
+function isStringKey(value: StorageGetKeys): value is string {
+  return typeof value === 'string';
+}
+
+function isRemoveString(value: string | Array<string>): value is string {
+  return typeof value === 'string';
+}
+
+function isIdList(value: FakeStoredValue | undefined): value is Array<GraveyardEntry> {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) {
+      return false;
+    }
+
+    if (!('id' in entry)) {
+      return false;
+    }
+
+    const id: unknown = entry.id;
+
+    if (typeof id !== 'string') {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: string | Array<string> | Record<string, unknown>) => {
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+        get: vi.fn(async (keys: StorageGetKeys) => {
+          if (keys === null || keys === undefined) {
+            return structuredClone(store);
+          }
+
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
           for (const k of keyList) {
-            if (k in store) {result[k] = clone(store[k]);}
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
           }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
           for (const [k, v] of Object.entries(items)) {
-            store[k] = clone(v);
+            store[k] = structuredClone(v);
           }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = typeof keys === 'string' ? [keys] : keys;
+          const list = isRemoveString(keys) ? [keys] : keys;
 
-          for (const k of list) {delete store[k];}
+          for (const k of list) {
+            delete store[k];
+          }
         }),
       },
     },
@@ -39,7 +93,9 @@ vi.mock('webextension-polyfill', () => ({
 
 describe('storage hardening', () => {
   beforeEach(() => {
-    for (const key of Object.keys(store)) {delete store[key];}
+    for (const key of Object.keys(store)) {
+      delete store[key];
+    }
 
     vi.resetModules();
   });
@@ -57,13 +113,16 @@ describe('storage hardening', () => {
   it('saveSettings rejects string garbage for numeric fields', async () => {
     // Dynamic import: vi.resetModules per test requires fresh module registry.
     const { saveSettings } = await import('../shared/storage');
-    const updated = await saveSettings({ minTabCount: 'abc', timeoutMinutes: 'xyz' } as unknown as Partial<Settings>);
+    // A JS caller ignoring types passes strings; fromAny carries that payload
+    // without an assertion while keeping the declared parameter type.
+    const updated = await saveSettings(fromAny<Partial<Settings>, unknown>({ minTabCount: 'abc', timeoutMinutes: 'xyz' }));
     expect(updated.minTabCount).toBe(3);
     expect(updated.timeoutMinutes).toBe(30);
   });
 
   it('getSettings sanitizes corrupt persisted values (no close-all)', async () => {
-    store['settings'] = { timeoutMinutes: -5, minTabCount: -5, whitelistedDomains: 'evil' };
+    // Corrupt persisted payload: fromAny carries it without an assertion.
+    store['settings'] = fromAny<FakeStoredValue, unknown>({ timeoutMinutes: -5, minTabCount: -5, whitelistedDomains: 'evil' });
     // Dynamic import: vi.resetModules per test requires fresh module registry.
     const { getSettings } = await import('../shared/storage');
     const s = await getSettings();
@@ -79,7 +138,8 @@ describe('storage hardening', () => {
   });
 
   it('coerces a stored per-window floor to a boolean', async () => {
-    store['settings'] = { countTabsPerWindow: 1 };
+    // Corrupt persisted payload (number where a boolean belongs).
+    store['settings'] = fromAny<FakeStoredValue, unknown>({ countTabsPerWindow: 1 });
     const { getSettings } = await import('../shared/storage');
     const s = await getSettings();
     expect(s.countTabsPerWindow).toBe(true);
@@ -100,7 +160,12 @@ describe('storage hardening', () => {
     });
 
     await importData(payload);
-    const stored = store['graveyard'] as Array<{ id: string }>;
+    const stored = store['graveyard'];
+
+    if (!isIdList(stored)) {
+      throw new Error('expected graveyard to persist as an id list');
+    }
+
     expect(stored.length).toBe(1);
     expect(stored[0].id).toBe('good');
     expect(store['lockedTabs']).toEqual([3]);

@@ -28,6 +28,7 @@
     "@oxlint/plugins": "1.96.0",
     "@stryker-mutator/core": "^9.6.0",
     "@stryker-mutator/vitest-runner": "^9.6.0",
+    "@total-typescript/shoehorn": "0.1.2",
     "@types/webextension-polyfill": "^0.12.5",
     "@vitest/coverage-v8": "^4.1.0",
     "adm-zip": "^0.5.17",

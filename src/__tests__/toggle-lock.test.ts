@@ -14,13 +14,17 @@ vi.mock('../shared/storage', () => ({
   isTabLocked: vi.fn(async (id: number) => lockedSet.has(id)),
   lockTab: vi.fn(async (id: number) => {
     // Simulate storage latency so races are observable
-    await new Promise(r => setTimeout(r, 5));
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 5);
+    });
     lockedSet.add(id);
 
     return [...lockedSet];
   }),
   unlockTab: vi.fn(async (id: number) => {
-    await new Promise(r => setTimeout(r, 5));
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 5);
+    });
     lockedSet.delete(id);
 
     return [...lockedSet];

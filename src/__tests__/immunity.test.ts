@@ -5,6 +5,8 @@
  * immune; when off, the gate has no effect. A visited tab ages normally.
  */
 import { describe, it, expect } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
 import { buildImmunityContext, isImmune } from '../background/immunity';
 import { DEFAULT_SETTINGS } from '../shared/constants';
 import type { Settings } from '../shared/types';
@@ -13,10 +15,19 @@ const settings = (over: Partial<Settings>): Settings => ({ ...DEFAULT_SETTINGS, 
 
 // A plain, non-immune-by-other-means tab: not active/pinned/audible, real URL,
 // enough total tabs to clear the minTabCount floor.
-const plainTab = (id: number) =>
-  ({ id, active: false, pinned: false, audible: false, url: 'https://example.com' }) as any;
+function plainTab(id: number): browser.Tabs.Tab {
+  return fromPartial<browser.Tabs.Tab>({
+    id,
+    active: false,
+    pinned: false,
+    audible: false,
+    url: 'https://example.com',
+  });
+}
 
-const manyTabs = (id: number) => Array.from({ length: 10 }, (_, i) => plainTab(i + 1)).map(t => t.id === id ? plainTab(id) : t);
+function manyTabs(id: number): Array<browser.Tabs.Tab> {
+  return Array.from({ length: 10 }, (_, i) => plainTab(i + 1)).map(t => t.id === id ? plainTab(id) : t);
+}
 
 describe('protect-unvisited immunity gate', () => {
   it('makes an unvisited tab immune when protectUnvisited is on', () => {

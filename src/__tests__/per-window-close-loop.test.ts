@@ -6,41 +6,74 @@
  * neighbours. Both are driven through the aging alarm, which is the close loop.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import type browser from 'webextension-polyfill';
+import type { Settings, GraveyardEntry } from '../shared/types';
 
-const store: Record<string, unknown> = {};
-const sessionStore: Record<string, unknown> = {};
-const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+type FakeStoredValue =
+  | Settings
+  | Partial<Settings>
+  | Record<number, number>
+  | Array<number>
+  | Array<GraveyardEntry>
+  | number
+  | boolean
+  | string
+  | null;
+
+const store: Record<string, FakeStoredValue> = {};
+const sessionStore: Record<string, boolean> = {};
 let removed: Array<number> = [];
+
+type StorageGetKeys = Parameters<typeof browser.storage.local.get>[0];
+
+function isStringKey(value: StorageGetKeys): value is string {
+  return typeof value === 'string';
+}
+
+function isRemoveString(value: string | Array<string>): value is string {
+  return typeof value === 'string';
+}
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: any) => {
-          if (keys === null) {return clone(store);}
+        get: vi.fn(async (keys: StorageGetKeys) => {
+          if (keys === null || keys === undefined) {
+            return structuredClone(store);
+          }
 
-          const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
-          const result: Record<string, unknown> = {};
+          const keyList = isStringKey(keys) ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
+          const result: Record<string, FakeStoredValue> = {};
 
           for (const k of keyList) {
-            if (k in store) {result[k] = clone(store[k]);}
+            if (k in store) {
+              result[k] = structuredClone(store[k]);
+            }
           }
 
           return result;
         }),
-        set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) {store[k] = clone(v);}
+        set: vi.fn(async (items: Record<string, FakeStoredValue>) => {
+          for (const [k, v] of Object.entries(items)) {
+            store[k] = structuredClone(v);
+          }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = typeof keys === 'string' ? [keys] : keys;
+          const list = isRemoveString(keys) ? [keys] : keys;
 
-          for (const k of list) {delete store[k];}
+          for (const k of list) {
+            delete store[k];
+          }
         }),
       },
       session: {
         get: vi.fn(async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {})),
-        set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) {sessionStore[k] = v;}
+        set: vi.fn(async (items: Record<string, boolean>) => {
+          for (const [k, v] of Object.entries(items)) {
+            sessionStore[k] = v;
+          }
         }),
       },
     },
@@ -70,18 +103,9 @@ vi.mock('webextension-polyfill', () => ({
 const MINUTE = 60_000;
 const IDLE = 60 * MINUTE; // past the default 30-minute timeout
 
-interface FakeTab {
-  id: number;
-  windowId: number;
-  active: boolean;
-  pinned: boolean;
-  audible: boolean;
-  url: string;
-}
-
 /** `count` plain tabs in one window; the first is that window's front tab. */
-function windowTabs(windowId: number, count: number): Array<FakeTab> {
-  return Array.from({ length: count }, (_, i) => ({
+function windowTabs(windowId: number, count: number): Array<browser.Tabs.Tab> {
+  return Array.from({ length: count }, (_, i) => fromPartial<browser.Tabs.Tab>({
     id: windowId * 100 + i + 1,
     windowId,
     active: i === 0,
@@ -95,28 +119,32 @@ function windowTabs(windowId: number, count: number): Array<FakeTab> {
  * Seed the browser and the tracked state.
  * `settings` is merged over defaults by the storage layer.
  */
-async function seedBrowser(tabs: Array<FakeTab>, settings: Record<string, unknown>) {
+async function seedBrowser(tabs: Array<browser.Tabs.Tab>, settings: Partial<Settings>): Promise<void> {
   store['settings'] = settings;
-  store['tabTimes'] = Object.fromEntries(tabs.map(t => [t.id, Date.now() - IDLE]));
-  store['tabStages'] = Object.fromEntries(tabs.map(t => [t.id, 0]));
+  store['tabTimes'] = Object.fromEntries(tabs.map(t => [t.id ?? 0, Date.now() - IDLE]));
+  store['tabStages'] = Object.fromEntries(tabs.map(t => [t.id ?? 0, 0]));
   // A recycle inside a live browser: closing is allowed at once.
   sessionStore['swSessionAlive'] = true;
 
-  const browser = (await import('webextension-polyfill')).default;
-  vi.mocked(browser.tabs.query).mockResolvedValue(tabs as any);
+  const mockedBrowser = (await import('webextension-polyfill')).default;
+  vi.mocked(mockedBrowser.tabs.query).mockResolvedValue(tabs);
 }
 
 /** One aging alarm pass: the close loop. */
-async function runCloseLoop(tabs: Array<FakeTab>, settings: Record<string, unknown>) {
+async function runCloseLoop(tabs: Array<browser.Tabs.Tab>, settings: Partial<Settings>): Promise<void> {
   await seedBrowser(tabs, settings);
   const { onAlarmFired } = await import('../background/timer-manager');
-  await onAlarmFired({ name: 'aging-tabs-check' } as any);
+  await onAlarmFired(fromPartial<browser.Alarms.Alarm>({ name: 'aging-tabs-check' }));
 }
 
 beforeEach(() => {
-  for (const key of Object.keys(store)) {delete store[key];}
+  for (const key of Object.keys(store)) {
+    delete store[key];
+  }
 
-  for (const key of Object.keys(sessionStore)) {delete sessionStore[key];}
+  for (const key of Object.keys(sessionStore)) {
+    delete sessionStore[key];
+  }
 
   removed = [];
   vi.clearAllMocks();
