@@ -76,6 +76,14 @@ async function openOptions() {
  */
 const testServers = [];
 
+function makePageServer(iconHref) {
+  return createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(`<!doctype html><html><head><title>Fixture Page</title>
+<link rel="icon" type="image/svg+xml" href="${iconHref}"></head><body><h1>fixture</h1></body></html>`);
+  });
+}
+
 async function startFaviconFixture() {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#e11d48"/></svg>';
 
@@ -84,17 +92,11 @@ async function startFaviconFixture() {
     res.end(svg);
   });
 
-  await new Promise(r => iconServer.listen(0, '127.0.0.1', r));
+  await new Promise((resolve) => { iconServer.listen(0, '127.0.0.1', resolve); });
   const iconPort = iconServer.address().port;
 
-  const makePageServer = (iconHref) => createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(`<!doctype html><html><head><title>Fixture Page</title>
-<link rel="icon" type="image/svg+xml" href="${iconHref}"></head><body><h1>fixture</h1></body></html>`);
-  });
-
   const crossServer = makePageServer(`http://${CDN_HOST}:${iconPort}/favicon.svg`);
-  await new Promise(r => crossServer.listen(0, '127.0.0.1', r));
+  await new Promise((resolve) => { crossServer.listen(0, '127.0.0.1', resolve); });
 
   const sameServer = createServer((req, res) => {
     if (req.url.endsWith('.svg')) {
@@ -109,7 +111,7 @@ async function startFaviconFixture() {
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"></head><body><h1>fixture</h1></body></html>`);
   });
 
-  await new Promise(r => sameServer.listen(0, '127.0.0.1', r));
+  await new Promise((resolve) => { sameServer.listen(0, '127.0.0.1', resolve); });
 
   testServers.push(iconServer, crossServer, sameServer);
 
@@ -1270,7 +1272,11 @@ async function run() {
   return Number.parseFloat(satisfaction);
 }
 
-run().then(s => process.exit(s >= 95 ? 0 : 1)).catch(error => {
-  console.error('Runner crashed:', error);
+try {
+  const satisfaction = await run();
+
+  process.exit(satisfaction >= 95 ? 0 : 1);
+} catch (cause) {
+  console.error('Runner crashed:', cause);
   process.exit(1);
-});
+}

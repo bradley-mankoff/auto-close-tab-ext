@@ -1,4 +1,4 @@
-import * as esbuild from 'esbuild';
+import { build as esbuildBuild, context as esbuildContext } from 'esbuild';
 import { cpSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -87,13 +87,13 @@ async function build(browser) {
   };
 
   if (watchMode) {
-    const ctx = await esbuild.context(buildOptions);
+    const ctx = await esbuildContext(buildOptions);
     await ctx.watch();
     console.log(`[${browser}] Watching for changes...`);
 
     return ctx;
   } else {
-    await esbuild.build(buildOptions);
+    await esbuildBuild(buildOptions);
     console.log(`[${browser}] Build complete -> dist/${browser}/`);
   }
 }
@@ -116,7 +116,9 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(error);
+try {
+  await main();
+} catch (cause) {
+  console.error(cause);
   process.exit(1);
-});
+}

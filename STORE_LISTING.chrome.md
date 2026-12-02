@@ -20,7 +20,7 @@ Auto-generated from `store-listing/copy.*.json`. Edit the source — re-run `npm
 > Auto-close inactive tabs with visual aging feedback. Favicons fade, titles warn, and a graveyard lets you restore anything.
 
 
-## Full description (2674/16000 chars)
+## Full description (2673/16000 chars)
 
 ```
 Aging Tabs auto-closes inactive tabs — but instead of ripping them away without warning, it fades them out so you can see it coming and a searchable graveyard lets you bring anything back with one click.
@@ -170,7 +170,7 @@ Mark every category below as **not collected** (the extension stores nothing off
 > Автозакрытие неактивных вкладок с визуальным затуханием. Закрытые вкладки попадают в кладбище для восстановления.
 
 
-## Full description (3079/16000 chars)
+## Full description (3078/16000 chars)
 
 ```
 Aging Tabs автоматически закрывает неактивные вкладки — но не грубо, без предупреждения, а плавно: вкладки визуально блёкнут, и вы видите, что время на исходе. Все закрытые вкладки попадают в поисковое «кладбище», откуда любую можно вернуть в один клик.

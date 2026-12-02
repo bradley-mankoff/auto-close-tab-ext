@@ -21,6 +21,13 @@ const en = JSON.parse(readFileSync(join(LISTING_DIR, 'copy.en.json'), 'utf8'));
 const ru = JSON.parse(readFileSync(join(LISTING_DIR, 'copy.ru.json'), 'utf8'));
 const platforms = JSON.parse(readFileSync(join(LISTING_DIR, 'platforms.json'), 'utf8'));
 
+// Store limits count characters as users see them, so a complex emoji counts as one.
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function countGraphemes(text) {
+  return [...graphemeSegmenter.segment(text)].length;
+}
+
 // --- Length validation ---
 
 function validate(platform, copy, lang) {
@@ -30,9 +37,10 @@ function validate(platform, copy, lang) {
   for (const [field, max] of Object.entries(limits)) {
     const value = copy[field];
 
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- length limits apply to text fields only, so non-text fields are skipped; a .mjs script cannot declare the TS type predicate the allowInTypeGuards hatch requires.
     if (typeof value !== 'string') {continue;}
 
-    const len = [...value].length; // count code points, not UTF-16 units
+    const len = countGraphemes(value);
 
     if (len > max) {
       issues.push(`${lang}.${field}: ${len} > ${max} chars`);
@@ -54,7 +62,7 @@ function renderNameBlock(copy, plat, lang) {
 
   if (plat.fields.includes('subtitle')) {
     const max = plat.limits?.subtitle;
-    const len = [...copy.subtitle].length;
+    const len = countGraphemes(copy.subtitle);
     lines.push(`- **Subtitle** (${len}/${max}): ${copy.subtitle}`);
   }
 
@@ -69,7 +77,7 @@ function renderShortDesc(copy, plat) {
   if (!plat.fields.includes('shortDescription')) {return '';}
 
   const max = plat.limits?.shortDescription;
-  const len = [...copy.shortDescription].length;
+  const len = countGraphemes(copy.shortDescription);
   const label = plat.storeName.includes('Firefox') ? 'Summary' : 'Short description';
 
   return section(`${label} (${len}/${max} chars)`) + `\n> ${copy.shortDescription}\n`;
@@ -79,7 +87,7 @@ function renderPromoText(copy, plat) {
   if (!plat.fields.includes('promotionalText')) {return '';}
 
   const max = plat.limits?.promotionalText;
-  const len = [...copy.promotionalText].length;
+  const len = countGraphemes(copy.promotionalText);
 
   return section(`Promotional text (${len}/${max} chars)`) + `\n> ${copy.promotionalText}\n`;
 }
@@ -88,14 +96,14 @@ function renderKeywords(copy, plat) {
   if (!plat.fields.includes('keywords')) {return '';}
 
   const max = plat.limits?.keywords;
-  const len = [...copy.keywords].length;
+  const len = countGraphemes(copy.keywords);
 
   return section(`Keywords (${len}/${max} chars)`) + `\n\`\`\`\n${copy.keywords}\n\`\`\`\n`;
 }
 
 function renderFullDescription(copy, plat) {
   const max = plat.limits?.fullDescription;
-  const len = [...copy.fullDescription].length;
+  const len = countGraphemes(copy.fullDescription);
 
   return section(`Full description (${len}/${max} chars)`) + `\n\`\`\`\n${copy.fullDescription}\n\`\`\`\n`;
 }
