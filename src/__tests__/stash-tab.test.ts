@@ -110,7 +110,7 @@ describe('stashTab', () => {
   it('restores the stashed tab when its close notification is clicked', async () => {
     expect(await stashTab(7)).toEqual({ ok: true });
     setupNotificationListener();
-    shared.notificationClick!(shared.notifications[0].id);
+    void shared.notificationClick!(shared.notifications[0].id);
     await vi.waitFor(() => {
       expect(shared.createdTabs).toEqual([{ url: 'https://example.com/page', active: true }]);
     });

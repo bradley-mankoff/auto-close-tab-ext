@@ -126,7 +126,7 @@ browser.runtime.onInstalled.addListener((details) => {
   const migrating = details.reason === 'update'
     && isOlderThan(details.previousVersion, SESSION_MODEL_VERSION);
 
-  init(freshInstall, freshInstall || migrating).catch((error: unknown) => {
+  void init(freshInstall, freshInstall || migrating).catch((error: unknown) => {
     console.error('[Aging Tabs] Init error:', error);
   });
   // Always recreate menu items on install/update (handles permission changes)
