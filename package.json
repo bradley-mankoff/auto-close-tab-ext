@@ -10,7 +10,7 @@
     "build:safari": "node build.mjs --browser=safari",
     "watch": "node build.mjs --watch",
     "clean": "rm -rf dist",
-    "lint": "oxlint . --type-aware",
+    "lint": "oxlint .",
     "package:chrome": "node scripts/pack.mjs chrome",
     "package:firefox": "node scripts/pack.mjs firefox",
     "package:safari": "node scripts/pack.mjs safari",

@@ -11,7 +11,8 @@ export default defineConfig({
     'coverage/**',
     // The Safari project is an Xcode project, and its built copy is generated.
     'safari-ext/**',
-    // Vendored anti-slop code is linted upstream, not here.
+    // The anti-slop copy stays byte-identical to one pinned upstream commit. Linting it here
+    // would mean fixing findings inside the copy, which a later sync must re-apply by hand.
     'tools/oxlint/anti-slop/**',
     // Agent and planning folders hold tool state and generated notes, not project code.
     '.agents/**',
