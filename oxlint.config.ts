@@ -28,10 +28,35 @@ export default defineConfig({
   rules: {
     // The six anti-slop rules that Cloudflare's preset does not enable.
     'anti-slop/no-module-mocking': 'error',
-    'anti-slop/no-runtime-typeof': 'error',
+    // Type guard functions are where storage values and messages get parsed, because the project has no schema library.
+    'anti-slop/no-runtime-typeof': ['error', { allowInTypeGuards: true }],
     'anti-slop/no-shape-in-symbol-names': 'error',
     'anti-slop/no-unknown-parameters': 'error',
     'anti-slop/require-readable-spacing': 'error',
     'anti-slop/require-safety-comment-for-type-assertion': 'error',
   },
+  overrides: [
+    {
+      // These are command-line tools that print their progress on purpose.
+      files: ['scripts/**', 'scenarios/**', 'build.mjs'],
+      rules: {
+        'no-console': 'off',
+      },
+    },
+    {
+      // The callbacks passed to Playwright's page.evaluate run inside the extension's own pages, where these globals exist.
+      files: ['scenarios/**', 'scripts/screenshot*.mjs'],
+      globals: {
+        browser: 'readonly',
+        chrome: 'readonly',
+      },
+    },
+    {
+      // build.mjs bundles the extension as iife, which cannot hold top-level await, and a Manifest V3 service worker refuses it too.
+      files: ['src/**'],
+      rules: {
+        'unicorn/prefer-top-level-await': 'off',
+      },
+    },
+  ],
 });
