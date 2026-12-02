@@ -155,7 +155,7 @@ function showCloseNotification(entry: GraveyardEntry): void {
   // Chrome clamps alarm delays to a 30s minimum in release builds, so 0.5 is the
   // smallest honored value. Serves as fallback if SW dies before setTimeout fires.
   const clearAlarmName = `clear-notif-${notifId}`;
-  browser.alarms.create(clearAlarmName, { delayInMinutes: 0.5 });
+  void browser.alarms.create(clearAlarmName, { delayInMinutes: 0.5 });
 
   setTimeout(() => {
     browser.notifications.clear(notifId).catch(() => {});
@@ -167,20 +167,24 @@ export function setupNotificationListener(): void {
   try {
     if (!browser.notifications?.onClicked) {return;}
 
-    browser.notifications.onClicked.addListener(async (notifId: string) => {
-      if (!notifId.startsWith(NOTIF_PREFIX)) {return;}
+    browser.notifications.onClicked.addListener((notifId: string) => {
+      void (async () => {
+        if (!notifId.startsWith(NOTIF_PREFIX)) {return;}
 
-      const entryId = notifId.slice(NOTIF_PREFIX.length);
+        const entryId = notifId.slice(NOTIF_PREFIX.length);
 
-      const graveyard = await getGraveyard();
-      const entry = graveyard.find(e => e.id === entryId);
+        const graveyard = await getGraveyard();
+        const entry = graveyard.find(e => e.id === entryId);
 
-      if (entry) {
-        await restoreTab(entry.url);
-        await removeEntry(entry.id);
-      }
+        if (entry) {
+          await restoreTab(entry.url);
+          await removeEntry(entry.id);
+        }
 
-      browser.notifications.clear(notifId).catch(() => {});
+        browser.notifications.clear(notifId).catch(() => {});
+      })().catch((error: unknown) => {
+        console.warn('[Aging Tabs] Notification click failed:', error);
+      });
     });
   } catch {
     // notifications may not be available

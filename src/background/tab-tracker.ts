@@ -497,62 +497,78 @@ export async function flush(): Promise<void> {
 let currentActiveTabId: number | undefined;
 
 export function setupTabListeners(): void {
-  browser.tabs.onActivated.addListener(async ({ tabId }) => {
-    await ensureReady();
-    const prev = currentActiveTabId;
-    currentActiveTabId = tabId;
+  browser.tabs.onActivated.addListener(({ tabId }) => {
+    void (async () => {
+      await ensureReady();
+      const prev = currentActiveTabId;
+      currentActiveTabId = tabId;
 
-    // Atomic (no await between) so an aging pass can never observe the activated
-    // tab as "visited but still expired" — reset its timer AND mark it visited
-    // together. Otherwise, on A -> unvisited-expired B, marking B visited before
-    // its timer reset lands would drop B's protection while it is still expired,
-    // and the pass could close the tab the user just opened.
-    tabTimes[tabId] = Date.now();
-    tabStages[tabId] = 0;
-    dirty = true;
-    const newlyVisited = !visitedTabs.has(tabId);
+      // Atomic (no await between) so an aging pass can never observe the activated
+      // tab as "visited but still expired" — reset its timer AND mark it visited
+      // together. Otherwise, on A -> unvisited-expired B, marking B visited before
+      // its timer reset lands would drop B's protection while it is still expired,
+      // and the pass could close the tab the user just opened.
+      tabTimes[tabId] = Date.now();
+      tabStages[tabId] = 0;
+      dirty = true;
+      const newlyVisited = !visitedTabs.has(tabId);
 
-    if (newlyVisited) {visitedTabs.add(tabId);}
+      if (newlyVisited) {visitedTabs.add(tabId);}
 
-    // Persist the visited set INDEPENDENTLY — not chained behind the timer
-    // flush, so a timer-write failure cannot suppress the visited write and
-    // leave the tab reloading as unvisited (and wrongly protected) after a
-    // recycle.
-    if (newlyVisited) {setVisitedTabs([...visitedTabs]).catch(() => {});}
+      // Persist the visited set INDEPENDENTLY — not chained behind the timer
+      // flush, so a timer-write failure cannot suppress the visited write and
+      // leave the tab reloading as unvisited (and wrongly protected) after a
+      // recycle.
+      if (newlyVisited) {setVisitedTabs([...visitedTabs]).catch(() => {});}
 
-    // Persist the leaving tab's timer (starts now, not on arrival) and this
-    // tab's freshly-reset timer.
-    (async () => {
-      if (prev !== undefined && prev !== tabId) {await recordActivation(prev);}
+      // Persist the leaving tab's timer (starts now, not on arrival) and this
+      // tab's freshly-reset timer.
+      (async () => {
+        if (prev !== undefined && prev !== tabId) {await recordActivation(prev);}
 
-      await flush();
-    })().catch(() => {});
-    browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
+        await flush();
+      })().catch(() => {});
+      browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Tab activation failed:', error);
+    });
   });
 
-  browser.tabs.onCreated.addListener(async (tab) => {
-    await ensureReady();
+  browser.tabs.onCreated.addListener((tab) => {
+    void (async () => {
+      await ensureReady();
 
-    if (tab.id !== undefined) {
-      recordNewTab(tab.id).catch(() => {});
-    }
+      if (tab.id !== undefined) {
+        recordNewTab(tab.id).catch(() => {});
+      }
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Tab created handler failed:', error);
+    });
   });
 
-  browser.tabs.onRemoved.addListener(async (tabId) => {
-    await ensureReady();
-    removeTab(tabId);
-    clearCachedTitle(tabId);
-    unlockTab(tabId).catch(() => {});
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void (async () => {
+      await ensureReady();
+      removeTab(tabId);
+      clearCachedTitle(tabId);
+      unlockTab(tabId).catch(() => {});
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Tab removed handler failed:', error);
+    });
   });
 
   // Track URL changes as activity (user navigated)
-  browser.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
-    await ensureReady();
+  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    void (async () => {
+      await ensureReady();
 
-    if (changeInfo.url) {
-      recordActivation(tabId).catch(() => {});
-      browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
-    }
+      if (changeInfo.url) {
+        recordActivation(tabId).catch(() => {});
+        browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
+      }
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Tab updated handler failed:', error);
+    });
   });
 
   // Pause aging when system is idle/locked — we only age during active work time
@@ -589,7 +605,7 @@ export function setupTabListeners(): void {
             await browser.storage.local.set({ [STORAGE_KEYS.IDLE_SINCE]: idleSince });
           }
         }
-      }).catch((error) => {
+      }).catch((error: unknown) => {
         console.warn('[Aging Tabs] idle handler error:', error);
       });
     });

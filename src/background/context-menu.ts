@@ -27,28 +27,36 @@ export function setupContextMenuListeners(): void {
     // so we leave the neutral static title from createContextMenuItems.
     try {
       if (browser.contextMenus.onShown) {
-        browser.contextMenus.onShown.addListener(async (info, tab) => {
-          if (!tab?.id) {return;}
+        browser.contextMenus.onShown.addListener((info, tab) => {
+          void (async () => {
+            if (!tab?.id) {return;}
 
-          try {
-            const locked = await isTabLocked(tab.id);
-            await browser.contextMenus.update(MENU_ID, {
-              title: locked ? msg('menuUnlockTab') : msg('menuLockTab'),
-            });
-            browser.contextMenus.refresh();
-          } catch {
-            // update/refresh may fail
-          }
+            try {
+              const locked = await isTabLocked(tab.id);
+              await browser.contextMenus.update(MENU_ID, {
+                title: locked ? msg('menuUnlockTab') : msg('menuLockTab'),
+              });
+              await browser.contextMenus.refresh();
+            } catch {
+              // update/refresh may fail
+            }
+          })().catch(() => {
+            // Inner block already swallows update/refresh failures.
+          });
         });
       }
     } catch {
       // onShown may not be available
     }
 
-    browser.contextMenus.onClicked.addListener(async (info, tab) => {
-      if (info.menuItemId !== MENU_ID || !tab?.id) {return;}
+    browser.contextMenus.onClicked.addListener((info, tab) => {
+      void (async () => {
+        if (info.menuItemId !== MENU_ID || !tab?.id) {return;}
 
-      await toggleLockForTab(tab.id);
+        await toggleLockForTab(tab.id);
+      })().catch((error: unknown) => {
+        console.warn('[Aging Tabs] Context menu toggle failed:', error);
+      });
     });
   } catch {
     // contextMenus may not be available

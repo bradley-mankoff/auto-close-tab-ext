@@ -21,13 +21,17 @@ setupHistorySyncListener();
 
 setupKeyboardShortcuts();
 
-browser.alarms.onAlarm.addListener(onAlarmFired);
+browser.alarms.onAlarm.addListener((alarm) => {
+  void onAlarmFired(alarm).catch((error: unknown) => {
+    console.error('[Aging Tabs] Alarm handler error:', error);
+  });
+});
 
 // Ensure the aging alarm exists on every SW load. startTimer is idempotent —
 // if the alarm already exists (persisted across SW restarts), this is a cheap
 // no-op. This guards against edge cases where the alarm was never created
 // (e.g., onInstalled didn't fire reliably) without resetting the countdown.
-startTimer().catch(error => console.error('[Aging Tabs] startTimer error:', error));
+startTimer().catch((error: unknown) => console.error('[Aging Tabs] startTimer error:', error));
 
 // Full initialization — only runs on browser startup or extension install/update,
 // NOT on every SW wake-up. Alarms and context menus persist across SW restarts,
@@ -59,20 +63,24 @@ async function init(freshInstall: boolean, freshSession: boolean): Promise<void>
     console.error('[Aging Tabs] Init error:', error);
   }
 
-  injectContentScripts();
+  void injectContentScripts();
 }
 
 function setupKeyboardShortcuts(): void {
   if (!browser.commands?.onCommand) {return;}
 
-  browser.commands.onCommand.addListener(async (command: string) => {
-    if (command === 'lock-current-tab') {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  browser.commands.onCommand.addListener((command: string) => {
+    void (async () => {
+      if (command === 'lock-current-tab') {
+        const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
 
-      if (tab?.id) {
-        await toggleLockForTab(tab.id);
+        if (tab?.id) {
+          await toggleLockForTab(tab.id);
+        }
       }
-    }
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Keyboard shortcut failed:', error);
+    });
   });
 }
 
@@ -103,7 +111,11 @@ async function injectContentScripts(): Promise<void> {
 // onInstalled 'update'/'chrome_update' = the browser stays open, tab ids remain
 //   valid -> preserve timers and locks (a reset here would wipe them on every
 //   auto-update).
-browser.runtime.onStartup.addListener(() => init(false, true));
+browser.runtime.onStartup.addListener(() => {
+  void init(false, true).catch((error: unknown) => {
+    console.error('[Aging Tabs] Init error:', error);
+  });
+});
 
 browser.runtime.onInstalled.addListener((details) => {
   const freshInstall = details.reason === 'install';
@@ -114,7 +126,9 @@ browser.runtime.onInstalled.addListener((details) => {
   const migrating = details.reason === 'update'
     && isOlderThan(details.previousVersion, SESSION_MODEL_VERSION);
 
-  init(freshInstall, freshInstall || migrating);
+  init(freshInstall, freshInstall || migrating).catch((error: unknown) => {
+    console.error('[Aging Tabs] Init error:', error);
+  });
   // Always recreate menu items on install/update (handles permission changes)
   createContextMenuItems();
 });
