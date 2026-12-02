@@ -6,6 +6,7 @@ import {
   setVisitedTabs, getSettings,
 } from '../shared/storage';
 import { shiftTabTimes } from '../shared/pure';
+import { logFailure } from '../shared/log';
 import {
   STORAGE_KEYS, SESSION_MARKER_KEY, SESSION_CLASSIFY_GRACE_MS,
   IDLE_DETECTION_SECONDS, MAX_TIME_SHIFT_MS,
@@ -25,6 +26,10 @@ let idleSince: number | null = null;
 let pausedSince: number | null = null;
 
 let initPromise: Promise<void> | null = null;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
 
 // Whether this service worker's browser session has been classified as safe to
 // close tabs in. False during the brief window at browser launch between the SW
@@ -94,7 +99,8 @@ export async function initTracker(freshInstall = false): Promise<void> {
   }
 
   const idleRes = await browser.storage.local.get(STORAGE_KEYS.IDLE_SINCE);
-  idleSince = typeof idleRes.idleSince === 'number' ? idleRes.idleSince : null;
+  const idleValue: unknown = idleRes[STORAGE_KEYS.IDLE_SINCE];
+  idleSince = isFiniteNumber(idleValue) ? idleValue : null;
 
   pausedSince = await getPausedSince();
 
@@ -112,7 +118,11 @@ export async function initTracker(freshInstall = false): Promise<void> {
 
   // Reconcile with currently open tabs
   const tabs = await browser.tabs.query({});
-  const openIds = new Set(tabs.map(t => t.id!));
+  const openIds = new Set<number>();
+
+  for (const tab of tabs) {
+    if (tab.id !== undefined) {openIds.add(tab.id);}
+  }
 
   // Remove entries for tabs that no longer exist
   for (const idStr of Object.keys(tabTimes)) {
@@ -529,8 +539,9 @@ export function setupTabListeners(): void {
         await flush();
       })().catch(() => {});
       browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Tab activation failed:', error);
+    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+    })().catch((cause: unknown) => {
+      logFailure('Tab activation failed', cause);
     });
   });
 
@@ -541,8 +552,9 @@ export function setupTabListeners(): void {
       if (tab.id !== undefined) {
         recordNewTab(tab.id).catch(() => {});
       }
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Tab created handler failed:', error);
+    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+    })().catch((cause: unknown) => {
+      logFailure('Tab created handler failed', cause);
     });
   });
 
@@ -552,8 +564,9 @@ export function setupTabListeners(): void {
       removeTab(tabId);
       clearCachedTitle(tabId);
       unlockTab(tabId).catch(() => {});
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Tab removed handler failed:', error);
+    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+    })().catch((cause: unknown) => {
+      logFailure('Tab removed handler failed', cause);
     });
   });
 
@@ -566,8 +579,9 @@ export function setupTabListeners(): void {
         recordActivation(tabId).catch(() => {});
         browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
       }
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Tab updated handler failed:', error);
+    // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+    })().catch((cause: unknown) => {
+      logFailure('Tab updated handler failed', cause);
     });
   });
 
@@ -605,8 +619,9 @@ export function setupTabListeners(): void {
             await browser.storage.local.set({ [STORAGE_KEYS.IDLE_SINCE]: idleSince });
           }
         }
-      }).catch((error: unknown) => {
-        console.warn('[Aging Tabs] idle handler error:', error);
+      // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+      }).catch((cause: unknown) => {
+        logFailure('idle handler error', cause);
       });
     });
   } catch {

@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 import { isTabLocked, lockTab, unlockTab } from '../shared/storage';
+import { logFailure } from '../shared/log';
 import { msg } from '../shared/i18n';
 
 const MENU_ID = 'aging-tabs-lock-toggle';
@@ -43,11 +44,13 @@ export function setupContextMenuListeners(): void {
 
             try {
               await browser.contextMenus.refresh();
-            } catch (error: unknown) {
-              console.warn('[Aging Tabs] Context menu refresh failed:', error);
+            // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+            } catch (cause: unknown) {
+              logFailure('Context menu refresh failed', cause);
             }
-          })().catch((error: unknown) => {
-            console.warn('[Aging Tabs] Context menu show failed:', error);
+          // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+          })().catch((cause: unknown) => {
+            logFailure('Context menu show failed', cause);
           });
         });
       }
@@ -60,8 +63,9 @@ export function setupContextMenuListeners(): void {
         if (info.menuItemId !== MENU_ID || !tab?.id) {return;}
 
         await toggleLockForTab(tab.id);
-      })().catch((error: unknown) => {
-        console.warn('[Aging Tabs] Context menu toggle failed:', error);
+      // oxlint-disable-next-line unicorn/catch-error-name -- anti-slop reserves the name cause for unparsed error payloads; this catch forwards it to logFailure.
+      })().catch((cause: unknown) => {
+        logFailure('Context menu toggle failed', cause);
       });
     });
   } catch {

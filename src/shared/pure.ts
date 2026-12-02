@@ -7,6 +7,27 @@ import type { AgingStage, Settings, GraveyardEntry } from './types';
 import { MAX_STAGE, MAX_TIMEOUT_MINUTES } from './constants';
 
 /**
+ * Type-guard helpers: typeof checks live here so callers branch on domain values.
+ * Each guard's parameter is its predicate subject, which is how the
+ * no-unknown-parameters rule recognizes boundary parsing.
+ */
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isPositiveNumber(value: number | undefined): value is number {
+  return typeof value === 'number' && value > 0;
+}
+
+function isFourNumberArray(value: unknown): value is Array<number> {
+  return Array.isArray(value) && value.length === MAX_STAGE && value.every(isFiniteNumber);
+}
+
+function isAgingStage(value: number): value is AgingStage {
+  return Number.isInteger(value) && value >= 0 && value <= MAX_STAGE;
+}
+
+/**
  * Compute the aging stage (0-4) based on elapsed time and total timeout.
  */
 export function computeAgingStage(
@@ -29,12 +50,15 @@ export function computeAgingStage(
       if (elapsedMs >= mark) {stage++;}
     }
 
-    return Math.min(MAX_STAGE, stage) as AgingStage;
+    const capped = Math.min(MAX_STAGE, stage);
+
+    return isAgingStage(capped) ? capped : 0;
   }
 
   const ratio = elapsedMs / timeoutMs;
+  const scaled = Math.min(MAX_STAGE, Math.floor(ratio * (MAX_STAGE + 1)));
 
-  return Math.min(MAX_STAGE, Math.floor(ratio * (MAX_STAGE + 1))) as AgingStage;
+  return isAgingStage(scaled) ? scaled : 0;
 }
 
 /**
@@ -45,10 +69,11 @@ export function computeAgingStage(
  * threshold list would age tabs on a schedule the user never chose.
  */
 export function normalizeStageThresholds(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- this function is the I/O-boundary parser: its job is to decode unknown stored input into a validated mark list.
   input: unknown,
   timeoutMinutes?: number,
 ): Array<number> | null {
-  if (!Array.isArray(input) || input.length !== MAX_STAGE) {return null;}
+  if (!isFourNumberArray(input)) {return null;}
 
   // A mark at or past the timeout is unreachable — the tab closes at the
   // timeout before that stage could begin. Reject rather than accept a
@@ -57,15 +82,13 @@ export function normalizeStageThresholds(
   // the timeout (including at the maximum timeout) fires only as the tab closes,
   // so the stage is never actually shown. When no timeout is given, bound by the
   // absolute maximum instead.
-  const ceiling = typeof timeoutMinutes === 'number' && timeoutMinutes > 0
+  const ceiling = isPositiveNumber(timeoutMinutes)
     ? Math.min(MAX_TIMEOUT_MINUTES, timeoutMinutes)
     : MAX_TIMEOUT_MINUTES + 1;
 
   let previous = 0;
 
   for (const value of input) {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {return null;}
-
     if (value <= 0) {return null;}
 
     if (value >= ceiling) {return null;}
