@@ -181,7 +181,9 @@ export function setupMessageListener(): void {
                   type: 'FETCH_FAVICON_RESULT',
                   dataUrl,
                   requestId,
-                }).catch(() => {});
+                }).catch((error: unknown) => {
+                  console.warn('[Aging Tabs] Favicon result send failed:', error);
+                });
 
                 return { ok: true };
               }

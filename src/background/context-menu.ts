@@ -36,12 +36,18 @@ export function setupContextMenuListeners(): void {
               await browser.contextMenus.update(MENU_ID, {
                 title: locked ? msg('menuUnlockTab') : msg('menuLockTab'),
               });
-              await browser.contextMenus.refresh();
             } catch {
-              // update/refresh may fail
+              // update may fail (menu not yet created) — keep the static title.
+              return;
             }
-          })().catch(() => {
-            // Inner block already swallows update/refresh failures.
+
+            try {
+              await browser.contextMenus.refresh();
+            } catch (error: unknown) {
+              console.warn('[Aging Tabs] Context menu refresh failed:', error);
+            }
+          })().catch((error: unknown) => {
+            console.warn('[Aging Tabs] Context menu show failed:', error);
           });
         });
       }
