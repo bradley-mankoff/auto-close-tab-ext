@@ -25,7 +25,9 @@ async function loadGraveyard(): Promise<void> {
   try {
     allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
   } catch {
-    await new Promise<void>((resolve) => setTimeout(resolve, 400));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 400);
+    });
 
     try {
       allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
@@ -106,59 +108,73 @@ function render(entries: Array<GraveyardEntry>): void {
 
 // --- Event handlers ---
 
-listEl.addEventListener('click', async (e) => {
-  const target = e.target as HTMLElement;
-  const item = target.closest('.graveyard-item') as HTMLElement | null;
+listEl.addEventListener('click', (e) => {
+  void (async () => {
+    const target = e.target as HTMLElement;
+    const item = target.closest('.graveyard-item') as HTMLElement | null;
 
-  if (!item) {return;}
+    if (!item) {return;}
 
-  if (target.classList.contains('btn-remove')) {
-    e.stopPropagation();
+    if (target.classList.contains('btn-remove')) {
+      e.stopPropagation();
+      const id = item.dataset.entryId!;
+      await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
+      await loadGraveyard();
+
+      return;
+    }
+
+    const url = item.dataset.url;
     const id = item.dataset.entryId!;
-    await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
-    await loadGraveyard();
 
-    return;
-  }
-
-  const url = item.dataset.url;
-  const id = item.dataset.entryId!;
-
-  if (url) {
-    await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url });
-    await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
-    window.close();
-  }
+    if (url) {
+      await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url });
+      await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
+      window.close();
+    }
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Graveyard click failed:', error);
+  });
 });
 
 searchInput.addEventListener('input', scheduleFilter);
 
 sortSelect.addEventListener('change', applyFilters);
 
-btnClear.addEventListener('click', async () => {
-  if (allEntries.length === 0) {return;}
+btnClear.addEventListener('click', () => {
+  void (async () => {
+    if (allEntries.length === 0) {return;}
 
-  await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-  await loadGraveyard();
+    await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
+    await loadGraveyard();
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Clear graveyard failed:', error);
+  });
 });
 
 btnOptions.addEventListener('click', () => {
-  browser.runtime.openOptionsPage();
+  void browser.runtime.openOptionsPage().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Open options failed:', error);
+  });
 });
 
-btnStash.addEventListener('click', async () => {
-  btnStash.setAttribute('disabled', '');
+btnStash.addEventListener('click', () => {
+  void (async () => {
+    btnStash.setAttribute('disabled', '');
 
-  try {
-    const res = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' }) as { ok?: boolean; error?: string } | undefined;
+    try {
+      const res = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' }) as { ok?: boolean; error?: string } | undefined;
 
-    if (res?.ok) {await loadGraveyard();}
-    else if (res?.error) {btnStash.title = res.error;}
-  } catch {
-    // Cold background — next open retries; keep popup usable.
-  } finally {
-    btnStash.removeAttribute('disabled');
-  }
+      if (res?.ok) {await loadGraveyard();}
+      else if (res?.error) {btnStash.title = res.error;}
+    } catch {
+      // Cold background — next open retries; keep popup usable.
+    } finally {
+      btnStash.removeAttribute('disabled');
+    }
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Stash tab failed:', error);
+  });
 });
 
 // --- Pause toggle ---
@@ -184,28 +200,36 @@ async function loadPauseState(): Promise<void> {
   }
 }
 
-btnPause.addEventListener('click', async () => {
-  const currentlyPaused = btnPause.classList.contains('is-paused');
-  const next = !currentlyPaused;
-  // Optimistic UI update
-  applyPauseState(next);
+btnPause.addEventListener('click', () => {
+  void (async () => {
+    const currentlyPaused = btnPause.classList.contains('is-paused');
+    const next = !currentlyPaused;
+    // Optimistic UI update
+    applyPauseState(next);
 
-  try {
-    const res = await browser.runtime.sendMessage({
-      type: 'SET_PAUSE_STATE',
-      paused: next,
-    }) as { ok?: boolean; paused?: boolean } | undefined;
+    try {
+      const res = await browser.runtime.sendMessage({
+        type: 'SET_PAUSE_STATE',
+        paused: next,
+      }) as { ok?: boolean; paused?: boolean } | undefined;
 
-    // Reconcile with server-reported state (in case of error)
-    if (res && typeof res.paused === 'boolean') {
-      applyPauseState(res.paused);
+      // Reconcile with server-reported state (in case of error)
+      if (res && typeof res.paused === 'boolean') {
+        applyPauseState(res.paused);
+      }
+    } catch {
+      // Revert on error
+      applyPauseState(currentlyPaused);
     }
-  } catch {
-    // Revert on error
-    applyPauseState(currentlyPaused);
-  }
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Pause toggle failed:', error);
+  });
 });
 
-loadGraveyard();
+void loadGraveyard().catch((error: unknown) => {
+  console.warn('[Aging Tabs] Load graveyard failed:', error);
+});
 
-loadPauseState();
+void loadPauseState().catch((error: unknown) => {
+  console.warn('[Aging Tabs] Load pause state failed:', error);
+});

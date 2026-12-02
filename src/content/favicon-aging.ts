@@ -94,14 +94,14 @@ export function handleFaviconAging(stage: AgingStage, _timeRemainingMs: number):
       lastAppliedDataUrl = dataUrl;
       setFavicon(dataUrl);
     } catch {
-      requestFaviconViaBackground(sourceUrl, percentage, gen);
+      void requestFaviconViaBackground(sourceUrl, percentage, gen);
     }
   };
 
   img.onerror = () => {
     if (gen !== generation) {return;}
 
-    requestFaviconViaBackground(sourceUrl, percentage, gen);
+    void requestFaviconViaBackground(sourceUrl, percentage, gen);
   };
 
   img.src = sourceUrl;

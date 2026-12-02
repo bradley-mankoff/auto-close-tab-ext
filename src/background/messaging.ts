@@ -177,10 +177,12 @@ export function setupMessageListener(): void {
           return fetchFaviconDataUrl(url)
             .then(dataUrl => {
               if (dataUrl && sender.tab?.id) {
-                browser.tabs.sendMessage(sender.tab.id, {
+                void browser.tabs.sendMessage(sender.tab.id, {
                   type: 'FETCH_FAVICON_RESULT',
                   dataUrl,
                   requestId,
+                }).catch((error: unknown) => {
+                  console.warn('[Aging Tabs] Favicon result send failed:', error);
                 });
 
                 return { ok: true };
@@ -305,7 +307,7 @@ export function setupMessageListener(): void {
           return importData(msg.data)
             .then(() => syncBadge().catch(() => {}))
             .then(() => ({ ok: true }))
-            .catch((error) => ({ ok: false, error: error instanceof Error ? error.message : 'Invalid data' }));
+            .catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : 'Invalid data' }));
 
         default:
           return undefined;

@@ -14,16 +14,20 @@ export function setupHistorySyncListener(): void {
   try {
     if (!browser.history?.onVisitRemoved) {return;}
 
-    browser.history.onVisitRemoved.addListener(async (removed) => {
-      const settings = await getSettings();
+    browser.history.onVisitRemoved.addListener((removed) => {
+      void (async () => {
+        const settings = await getSettings();
 
-      if (!settings.historySyncEnabled) {return;}
+        if (!settings.historySyncEnabled) {return;}
 
-      if (removed.allHistory) {
-        await clearAll();
-      } else if (removed.urls?.length) {
-        await removeEntriesByUrls(removed.urls);
-      }
+        if (removed.allHistory) {
+          await clearAll();
+        } else if (removed.urls?.length) {
+          await removeEntriesByUrls(removed.urls);
+        }
+      })().catch((error: unknown) => {
+        console.warn('[Aging Tabs] History sync failed:', error);
+      });
     });
   } catch {
     // history API unavailable (Safari, or permission not granted yet).

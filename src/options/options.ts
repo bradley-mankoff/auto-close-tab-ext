@@ -233,9 +233,13 @@ async function loadGraveyard(): Promise<void> {
 
 function createOptionsEntry(entry: GraveyardEntry): HTMLElement {
   const item = createEntryElement(entry);
-  item.addEventListener('click', async () => {
-    await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url: entry.url });
-    await loadGraveyard();
+  item.addEventListener('click', () => {
+    void (async () => {
+      await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url: entry.url });
+      await loadGraveyard();
+    })().catch((error: unknown) => {
+      console.warn('[Aging Tabs] Restore from options failed:', error);
+    });
   });
 
   return item;
@@ -272,20 +276,34 @@ async function importDataFromFile(file: File): Promise<void> {
 
 // --- Event handlers ---
 
-btnSave.addEventListener('click', saveSettings);
-
-btnClear.addEventListener('click', async () => {
-  await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-  await loadGraveyard();
+btnSave.addEventListener('click', () => {
+  void saveSettings().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Save settings failed:', error);
+  });
 });
 
-btnExport.addEventListener('click', exportData);
+btnClear.addEventListener('click', () => {
+  void (async () => {
+    await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
+    await loadGraveyard();
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Clear graveyard failed:', error);
+  });
+});
+
+btnExport.addEventListener('click', () => {
+  void exportData().catch((error: unknown) => {
+    console.warn('[Aging Tabs] Export failed:', error);
+  });
+});
 
 btnImport.addEventListener('change', () => {
   const file = btnImport.files?.[0];
 
   if (file) {
-    importDataFromFile(file);
+    void importDataFromFile(file).catch((error: unknown) => {
+      console.warn('[Aging Tabs] Import failed:', error);
+    });
     btnImport.value = '';
   }
 });
@@ -301,24 +319,28 @@ try {
   historySyncField.hidden = true;
 }
 
-historySyncToggle.addEventListener('change', async () => {
-  if (historySyncToggle.checked) {
-    try {
-      const granted = await browser.permissions.request({ permissions: ['history'] });
+historySyncToggle.addEventListener('change', () => {
+  void (async () => {
+    if (historySyncToggle.checked) {
+      try {
+        const granted = await browser.permissions.request({ permissions: ['history'] });
 
-      if (!granted) {
+        if (!granted) {
+          historySyncToggle.checked = false;
+
+          return;
+        }
+      } catch {
         historySyncToggle.checked = false;
 
         return;
       }
-    } catch {
-      historySyncToggle.checked = false;
-
-      return;
     }
-  }
 
-  saveSettings();
+    await saveSettings();
+  })().catch((error: unknown) => {
+    console.warn('[Aging Tabs] History sync toggle failed:', error);
+  });
 });
 
 // --- Welcome banner ---
@@ -331,6 +353,10 @@ btnWelcomeDismiss.addEventListener('click', () => {
   welcomeBanner.setAttribute('hidden', '');
 });
 
-loadSettings();
+void loadSettings().catch((error: unknown) => {
+  console.warn('[Aging Tabs] Load settings failed:', error);
+});
 
-loadGraveyard();
+void loadGraveyard().catch((error: unknown) => {
+  console.warn('[Aging Tabs] Load graveyard failed:', error);
+});
