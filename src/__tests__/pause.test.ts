@@ -20,13 +20,13 @@ type FakeStoredValue =
 
 const store: Record<string, FakeStoredValue> = {};
 
-type StorageKeys = string | Array<string> | Record<string, FakeStoredValue> | null;
+type StorageGetKeys = string | Array<string> | Record<string, FakeStoredValue> | null;
 
-function isStringKey(value: StorageKeys): value is string {
+function isStringKey(value: StorageGetKeys): value is string {
   return typeof value === 'string';
 }
 
-function isRemoveKeys(value: string | Array<string>): value is string {
+function isRemoveString(value: string | Array<string>): value is string {
   return typeof value === 'string';
 }
 
@@ -34,7 +34,7 @@ vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: StorageKeys) => {
+        get: vi.fn(async (keys: StorageGetKeys) => {
           if (keys === null) {
             return structuredClone(store);
           }
@@ -56,7 +56,7 @@ vi.mock('webextension-polyfill', () => ({
           }
         }),
         remove: vi.fn(async (keys: string | Array<string>) => {
-          const list = isRemoveKeys(keys) ? [keys] : keys;
+          const list = isRemoveString(keys) ? [keys] : keys;
 
           for (const k of list) {
             delete store[k];
@@ -243,7 +243,7 @@ describe('pause integration', () => {
 
     let observedIdleSinceAtPausedSinceWrite: number | null | 'not-seen' = 'not-seen';
     vi.mocked(mockedBrowser.storage.local.remove).mockImplementation(async (keys: string | Array<string>) => {
-      const list = isRemoveKeys(keys) ? [keys] : keys;
+      const list = isRemoveString(keys) ? [keys] : keys;
 
       if (list.includes('pausedSince')) {
         observedIdleSinceAtPausedSinceWrite = tracker.getIdleSinceInternal();

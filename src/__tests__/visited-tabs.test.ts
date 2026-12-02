@@ -27,19 +27,11 @@ function isStringKey(value: StorageGetKeys): value is string {
   return typeof value === 'string';
 }
 
-function isPlainRecord(value: FakeStoredValue | undefined): value is Record<string, FakeStoredValue> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-
-  return true;
-}
-
 function isUnknownString(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-function isUnknownRecord(value: unknown): value is Record<string, FakeStoredValue> {
+function isRecord(value: unknown): value is Record<string, FakeStoredValue> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
@@ -105,7 +97,7 @@ let activatedHandler: ((info: { tabId: number }) => Promise<void>) | null = null
 
 function setSettings(over: Partial<Settings>): void {
   const current = store['settings'];
-  const base = isPlainRecord(current) ? current : {};
+  const base = isRecord(current) ? current : {};
   store['settings'] = { ...base, ...over };
 }
 
@@ -215,7 +207,7 @@ describe('visited-tabs lifecycle', () => {
         throw new Error('timer write failed');
       }
 
-      if (!isUnknownRecord(items)) {
+      if (!isRecord(items)) {
         throw new Error('unexpected storage payload');
       }
 
@@ -269,7 +261,7 @@ describe('visited-tabs lifecycle', () => {
         return result;
       }
 
-      if (isUnknownRecord(keys)) {
+      if (isRecord(keys)) {
         const result: Record<string, FakeStoredValue> = {};
 
         for (const k of Object.keys(keys)) {

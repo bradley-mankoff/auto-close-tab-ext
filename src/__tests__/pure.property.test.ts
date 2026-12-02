@@ -35,17 +35,25 @@ const posFloat = fcDouble({ min: 0.001, max: 1e9, noNaN: true, noDefaultInfinity
 const nonNegFloat = fcDouble({ min: 0, max: 1e9, noNaN: true, noDefaultInfinity: true });
 
 function formatTimeValueOf(value: string): number {
-  if (value === 'just now') {return 0;}
+  if (value === 'just now') {
+    return 0;
+  }
 
-  return Number.parseInt(value);
+  return Number.parseInt(value, 10);
 }
 
 function formatTimeUnitOf(value: string): number {
-  if (value === 'just now') {return 0;}
+  if (value === 'just now') {
+    return 0;
+  }
 
-  if (value.includes('m ago')) {return 1;}
+  if (value.includes('m ago')) {
+    return 1;
+  }
 
-  if (value.includes('h ago')) {return 2;}
+  if (value.includes('h ago')) {
+    return 2;
+  }
 
   return 3; // d ago
 }
