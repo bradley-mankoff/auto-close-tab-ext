@@ -29,7 +29,7 @@ tabs,productivity,auto close,tab manager,focus,memory,session
 ```
 
 
-## Full description (2674/4000 chars)
+## Full description (2673/4000 chars)
 
 ```
 Aging Tabs auto-closes inactive tabs — but instead of ripping them away without warning, it fades them out so you can see it coming and a searchable graveyard lets you bring anything back with one click.
@@ -132,7 +132,7 @@ English, Русский
 ```
 
 
-## Full description (3079/4000 chars)
+## Full description (3078/4000 chars)
 
 ```
 Aging Tabs автоматически закрывает неактивные вкладки — но не грубо, без предупреждения, а плавно: вкладки визуально блёкнут, и вы видите, что время на исходе. Все закрытые вкладки попадают в поисковое «кладбище», откуда любую можно вернуть в один клик.

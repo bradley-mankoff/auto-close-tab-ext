@@ -95,7 +95,9 @@ async function main() {
   console.log('Done! Screenshots in:', outDir);
 }
 
-main().catch(error => {
-  console.error(error);
+try {
+  await main();
+} catch (cause) {
+  console.error(cause);
   process.exit(1);
-});
+}

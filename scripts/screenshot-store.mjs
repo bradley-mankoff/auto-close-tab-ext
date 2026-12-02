@@ -222,7 +222,7 @@ async function generateForLocale(locale) {
   await seedPage.evaluate(async (data) => {
     try {
       await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data });
-    } catch {}
+    } catch { /* seed is best-effort; a failed import just screenshots an empty graveyard */ }
   }, JSON.stringify({ graveyard: graveyardEntries }));
   await seedPage.waitForTimeout(500);
   await seedPage.close();
@@ -286,7 +286,7 @@ async function generateForLocale(locale) {
   const cleanupPage = await context.newPage();
   await cleanupPage.goto(`chrome-extension://${extId}/options/options.html`);
   await cleanupPage.evaluate(async () => {
-    try { await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' }); } catch {}
+    try { await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' }); } catch { /* cleanup runs on a throwaway profile, so a failed clear is harmless */ }
   });
   await cleanupPage.close();
 
