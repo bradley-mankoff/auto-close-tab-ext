@@ -4,7 +4,7 @@
  */
 
 import type { AgingStage, Settings, GraveyardEntry } from './types';
-import { MAX_STAGE, BLINK_CLOSING_TEXT, MAX_TIMEOUT_MINUTES } from './constants';
+import { MAX_STAGE, MAX_TIMEOUT_MINUTES } from './constants';
 
 /**
  * Compute the aging stage (0-4) based on elapsed time and total timeout.
@@ -12,23 +12,28 @@ import { MAX_STAGE, BLINK_CLOSING_TEXT, MAX_TIMEOUT_MINUTES } from './constants'
 export function computeAgingStage(
   elapsedMs: number,
   timeoutMs: number,
-  thresholdsMs?: number[] | null,
+  thresholdsMs?: Array<number> | null,
 ): AgingStage {
-  if (timeoutMs <= 0) return 0;
-  if (elapsedMs <= 0) return 0;
-  if (elapsedMs >= timeoutMs) return MAX_STAGE;
+  if (timeoutMs <= 0) {return 0;}
+
+  if (elapsedMs <= 0) {return 0;}
+
+  if (elapsedMs >= timeoutMs) {return MAX_STAGE;}
 
   // Explicit marks: the stage is however many of them have been passed. Marks
   // beyond the timeout are simply never reached before the tab closes.
   if (thresholdsMs && thresholdsMs.length === MAX_STAGE) {
     let stage = 0;
+
     for (const mark of thresholdsMs) {
-      if (elapsedMs >= mark) stage++;
+      if (elapsedMs >= mark) {stage++;}
     }
+
     return Math.min(MAX_STAGE, stage) as AgingStage;
   }
 
   const ratio = elapsedMs / timeoutMs;
+
   return Math.min(MAX_STAGE, Math.floor(ratio * (MAX_STAGE + 1))) as AgingStage;
 }
 
@@ -42,8 +47,8 @@ export function computeAgingStage(
 export function normalizeStageThresholds(
   input: unknown,
   timeoutMinutes?: number,
-): number[] | null {
-  if (!Array.isArray(input) || input.length !== MAX_STAGE) return null;
+): Array<number> | null {
+  if (!Array.isArray(input) || input.length !== MAX_STAGE) {return null;}
 
   // A mark at or past the timeout is unreachable — the tab closes at the
   // timeout before that stage could begin. Reject rather than accept a
@@ -57,13 +62,19 @@ export function normalizeStageThresholds(
     : MAX_TIMEOUT_MINUTES + 1;
 
   let previous = 0;
+
   for (const value of input) {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
-    if (value <= 0) return null;
-    if (value >= ceiling) return null;
-    if (value <= previous) return null; // must strictly ascend
+    if (typeof value !== 'number' || !Number.isFinite(value)) {return null;}
+
+    if (value <= 0) {return null;}
+
+    if (value >= ceiling) {return null;}
+
+    if (value <= previous) {return null;} // must strictly ascend
+
     previous = value;
   }
+
   return [...input];
 }
 
@@ -78,7 +89,7 @@ export function shouldClose(elapsedMs: number, timeoutMs: number): boolean {
  * Check if a domain matches any entry in the whitelist.
  * Supports exact match and subdomain match (e.g., "github.com" matches "api.github.com").
  */
-export function isDomainWhitelisted(hostname: string, whitelist: string[]): boolean {
+export function isDomainWhitelisted(hostname: string, whitelist: Array<string>): boolean {
   return whitelist.some(d => hostname === d || hostname.endsWith('.' + d));
 }
 
@@ -86,7 +97,8 @@ export function isDomainWhitelisted(hostname: string, whitelist: string[]): bool
  * Extract hostname from a URL string. Returns empty string on failure.
  */
 export function extractDomain(url: string | undefined): string {
-  if (!url) return '';
+  if (!url) {return '';}
+
   try {
     return new URL(url).hostname;
   } catch {
@@ -98,8 +110,10 @@ export function extractDomain(url: string | undefined): string {
  * Check if a URL is a restricted browser-internal URL.
  */
 export function isRestrictedUrl(url: string | undefined): boolean {
-  if (!url) return false;
+  if (!url) {return false;}
+
   const restricted = ['chrome://', 'about:', 'chrome-extension://', 'moz-extension://', 'safari-web-extension://'];
+
   return restricted.some(prefix => url.startsWith(prefix));
 }
 
@@ -120,19 +134,23 @@ export function isTabImmune(
   totalTabCount: number,
   settings: Pick<Settings, 'minTabCount' | 'whitelistedDomains'>
 ): boolean {
-  if (tab.id === activeTabId) return true;
-  if (tab.pinned) return true;
-  if (tab.audible) return true;
-  if (totalTabCount <= settings.minTabCount) return true;
+  if (tab.id === activeTabId) {return true;}
+
+  if (tab.pinned) {return true;}
+
+  if (tab.audible) {return true;}
+
+  if (totalTabCount <= settings.minTabCount) {return true;}
 
   if (tab.url && settings.whitelistedDomains.length > 0) {
     const hostname = extractDomain(tab.url);
+
     if (hostname && isDomainWhitelisted(hostname, settings.whitelistedDomains)) {
       return true;
     }
   }
 
-  if (isRestrictedUrl(tab.url)) return true;
+  if (isRestrictedUrl(tab.url)) {return true;}
 
   return false;
 }
@@ -148,6 +166,7 @@ export function stripAgingPrefix(title: string): string {
       return title.slice(prefix.length);
     }
   }
+
   return title;
 }
 
@@ -156,12 +175,18 @@ export function stripAgingPrefix(title: string): string {
  */
 export function formatTime(timestamp: number): string {
   const diff = Date.now() - timestamp;
-  const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
+  const minutes = Math.floor(diff / 60_000);
+
+  if (minutes < 1) {return 'just now';}
+
+  if (minutes < 60) {return `${minutes}m ago`;}
+
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+
+  if (hours < 24) {return `${hours}h ago`;}
+
   const days = Math.floor(hours / 24);
+
   return `${days}d ago`;
 }
 
@@ -181,8 +206,9 @@ export function defaultFavicon(url: string): string {
  */
 export type GraveyardSortMode = 'recent' | 'domain' | 'alpha';
 
-export function sortGraveyard(entries: GraveyardEntry[], mode: GraveyardSortMode): GraveyardEntry[] {
+export function sortGraveyard(entries: Array<GraveyardEntry>, mode: GraveyardSortMode): Array<GraveyardEntry> {
   const sorted = [...entries];
+
   switch (mode) {
     case 'recent':
       return sorted.sort((a, b) => b.closedAt - a.closedAt);
@@ -198,9 +224,11 @@ export function sortGraveyard(entries: GraveyardEntry[], mode: GraveyardSortMode
 /**
  * Cap graveyard entries to maxSize, evicting oldest.
  */
-export function capGraveyard<T>(entries: T[], maxSize: number): T[] {
-  if (maxSize <= 0) return entries; // 0 = unlimited
-  if (entries.length <= maxSize) return entries;
+export function capGraveyard<T>(entries: Array<T>, maxSize: number): Array<T> {
+  if (maxSize <= 0) {return entries;} // 0 = unlimited
+
+  if (entries.length <= maxSize) {return entries;}
+
   return entries.slice(0, maxSize);
 }
 
@@ -209,12 +237,14 @@ export function capGraveyard<T>(entries: T[], maxSize: number): T[] {
  * Returns a new array (does not mutate). `maxAgeDays <= 0` disables expiry.
  */
 export function expireGraveyardEntries(
-  entries: GraveyardEntry[],
+  entries: Array<GraveyardEntry>,
   maxAgeDays: number,
   now: number
-): GraveyardEntry[] {
-  if (maxAgeDays <= 0) return entries;
+): Array<GraveyardEntry> {
+  if (maxAgeDays <= 0) {return entries;}
+
   const cutoff = now - maxAgeDays * 86_400_000;
+
   return entries.filter(e => e.closedAt >= cutoff);
 }
 
@@ -233,11 +263,13 @@ export function shiftTabTimes(
   shiftMs: number,
   now: number
 ): Record<number, number> {
-  if (shiftMs <= 0) return tabTimes;
+  if (shiftMs <= 0) {return tabTimes;}
+
   for (const idStr of Object.keys(tabTimes)) {
     const id = Number(idStr);
     const shifted = tabTimes[id] + shiftMs;
     tabTimes[id] = shifted > now ? now : shifted;
   }
+
   return tabTimes;
 }

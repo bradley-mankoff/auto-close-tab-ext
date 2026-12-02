@@ -20,9 +20,11 @@ const titleBlinkToggle = document.getElementById('titleBlink') as HTMLInputEleme
 const customStagesToggle = document.getElementById('customStages') as HTMLInputElement;
 const stageField = document.getElementById('stage-thresholds-field')!;
 const stageErrorEl = document.getElementById('stage-error')!;
+
 const stageInputs = [1, 2, 3, 4].map(
   n => document.getElementById(`stage${n}`) as HTMLInputElement,
 );
+
 const whitelistArea = document.getElementById('whitelist') as HTMLTextAreaElement;
 const graveyardSizeInput = document.getElementById('graveyardSize') as HTMLInputElement;
 const graveyardCountEl = document.getElementById('graveyard-count')!;
@@ -68,14 +70,16 @@ const MIN_TIMEOUT_FOR_CUSTOM_STAGES = 5;
  * construction so enabling custom stages and saving without edits never trips
  * validation with the extension's own prefill.
  */
-function evenStages(timeoutMinutes: number): number[] {
-  const out: number[] = [];
+function evenStages(timeoutMinutes: number): Array<number> {
+  const out: Array<number> = [];
+
   for (let n = 1; n <= 4; n++) {
     const even = Math.round((timeoutMinutes * n) / 5);
     // Keep each at least one above the previous, and at least one below timeout.
     const floor = (out[n - 2] ?? 0) + 1;
     out.push(Math.min(timeoutMinutes - 1, Math.max(floor, even)));
   }
+
   return out;
 }
 
@@ -87,6 +91,7 @@ function refreshCustomStageAvailability(): void {
   const timeout = Number(timeoutInput.value) || 30;
   const supported = customStagesSupported(timeout);
   customStagesToggle.disabled = !supported;
+
   if (!supported) {
     customStagesToggle.checked = false;
     stageField.hidden = true;
@@ -104,8 +109,9 @@ function applyStageSettings(settings: Settings): void {
 }
 
 /** null means "use even fractions"; otherwise the raw numbers typed. */
-function readStageInputs(): number[] | null {
-  if (!customStagesToggle.checked) return null;
+function readStageInputs(): Array<number> | null {
+  if (!customStagesToggle.checked) {return null;}
+
   return stageInputs.map(input => Number(input.value));
 }
 
@@ -115,12 +121,14 @@ function readStageInputs(): number[] | null {
  * discard the schedule to null under a "Saved" message.
  */
 function stageInputsValid(): boolean {
-  if (!customStagesToggle.checked) return true;
+  if (!customStagesToggle.checked) {return true;}
+
   const values = readStageInputs()!;
   // Compare against the timeout as it will actually be stored — clamped to the
   // 30-day maximum — so a huge typed timeout can't wave through a stage mark
   // that the backend then rejects as unreachable.
-  const timeout = Math.min(43200, Number(timeoutInput.value) || 30);
+  const timeout = Math.min(43_200, Number(timeoutInput.value) || 30);
+
   return values.every((v, i) =>
     Number.isFinite(v) && v > 0 && v < timeout && (i === 0 || v > values[i - 1]),
   );
@@ -128,10 +136,12 @@ function stageInputsValid(): boolean {
 
 customStagesToggle.addEventListener('change', () => {
   stageField.hidden = !customStagesToggle.checked;
+
   if (customStagesToggle.checked) {
     const timeout = Number(timeoutInput.value) || 30;
     evenStages(timeout).forEach((v, i) => { stageInputs[i].value = String(v); });
   }
+
   stageErrorEl.hidden = true;
 });
 
@@ -152,8 +162,10 @@ async function saveSettings(): Promise<void> {
   if (!stageInputsValid()) {
     stageErrorEl.hidden = false;
     saveStatusEl.textContent = msg('statusStageOrder');
+
     return;
   }
+
   stageErrorEl.hidden = true;
 
   const domains = whitelistArea.value
@@ -185,14 +197,15 @@ async function saveSettings(): Promise<void> {
   // Reflect it back into the form, otherwise "Saved" confirms a value the
   // backend silently clamped and the user never learns their input was capped.
   const stored: Settings = await browser.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings });
-  if (stored && typeof stored.timeoutMinutes === 'number') applySettingsToForm(stored);
+
+  if (stored && typeof stored.timeoutMinutes === 'number') {applySettingsToForm(stored);}
 
   saveStatusEl.textContent = msg('statusSaved');
   setTimeout(() => { saveStatusEl.textContent = ''; }, 2000);
 }
 
 async function loadGraveyard(): Promise<void> {
-  const entries: GraveyardEntry[] = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
+  const entries: Array<GraveyardEntry> = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
   const plural = entries.length !== 1 ? 's' : '';
   graveyardCountEl.textContent = msg('graveyardCount', String(entries.length), plural);
 
@@ -204,15 +217,18 @@ async function loadGraveyard(): Promise<void> {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = msg('noClosedTabs');
-    graveyardListEl.appendChild(empty);
+    graveyardListEl.append(empty);
+
     return;
   }
 
   const fragment = document.createDocumentFragment();
+
   for (const entry of entries) {
-    fragment.appendChild(createOptionsEntry(entry));
+    fragment.append(createOptionsEntry(entry));
   }
-  graveyardListEl.appendChild(fragment);
+
+  graveyardListEl.append(fragment);
 }
 
 function createOptionsEntry(entry: GraveyardEntry): HTMLElement {
@@ -221,6 +237,7 @@ function createOptionsEntry(entry: GraveyardEntry): HTMLElement {
     await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url: entry.url });
     await loadGraveyard();
   });
+
   return item;
 }
 
@@ -237,15 +254,18 @@ async function exportData(): Promise<void> {
 
 async function importDataFromFile(file: File): Promise<void> {
   const text = await file.text();
+
   try {
     const res = await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: text }) as { ok?: boolean; error?: string } | undefined;
-    if (res && res.ok === false) throw new Error(res.error || 'Invalid data');
+
+    if (res && res.ok === false) {throw new Error(res.error || 'Invalid data');}
+
     await loadSettings();
     await loadGraveyard();
     saveStatusEl.textContent = msg('statusImported');
-    setTimeout(() => { if (saveStatusEl.textContent === msg('statusImported')) saveStatusEl.textContent = ''; }, 2000);
-  } catch (err) {
-    const reason = err instanceof Error && err.message ? `: ${err.message}` : '';
+    setTimeout(() => { if (saveStatusEl.textContent === msg('statusImported')) {saveStatusEl.textContent = '';} }, 2000);
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
     saveStatusEl.textContent = `${msg('statusImportFailed')}${reason}`;
   }
 }
@@ -253,13 +273,17 @@ async function importDataFromFile(file: File): Promise<void> {
 // --- Event handlers ---
 
 btnSave.addEventListener('click', saveSettings);
+
 btnClear.addEventListener('click', async () => {
   await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
   await loadGraveyard();
 });
+
 btnExport.addEventListener('click', exportData);
+
 btnImport.addEventListener('change', () => {
   const file = btnImport.files?.[0];
+
   if (file) {
     importDataFromFile(file);
     btnImport.value = '';
@@ -281,15 +305,19 @@ historySyncToggle.addEventListener('change', async () => {
   if (historySyncToggle.checked) {
     try {
       const granted = await browser.permissions.request({ permissions: ['history'] });
+
       if (!granted) {
         historySyncToggle.checked = false;
+
         return;
       }
     } catch {
       historySyncToggle.checked = false;
+
       return;
     }
   }
+
   saveSettings();
 });
 
@@ -304,4 +332,5 @@ btnWelcomeDismiss.addEventListener('click', () => {
 });
 
 loadSettings();
+
 loadGraveyard();

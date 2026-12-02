@@ -12,12 +12,15 @@ vi.mock('webextension-polyfill', () => ({
     storage: {
       local: {
         get: vi.fn(async (keys: any) => {
-          if (keys === null) return clone(store);
+          if (keys === null) {return clone(store);}
+
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
+
           for (const k of keyList) {
-            if (k in store) result[k] = clone(store[k]);
+            if (k in store) {result[k] = clone(store[k]);}
           }
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
@@ -25,9 +28,10 @@ vi.mock('webextension-polyfill', () => ({
             store[k] = clone(v);
           }
         }),
-        remove: vi.fn(async (keys: string | string[]) => {
+        remove: vi.fn(async (keys: string | Array<string>) => {
           const list = typeof keys === 'string' ? [keys] : keys;
-          for (const k of list) delete store[k];
+
+          for (const k of list) {delete store[k];}
         }),
       },
     },
@@ -41,7 +45,8 @@ vi.mock('webextension-polyfill', () => ({
 
 describe('pause integration', () => {
   beforeEach(() => {
-    for (const key of Object.keys(store)) delete store[key];
+    for (const key of Object.keys(store)) {delete store[key];}
+
     vi.resetModules();
   });
 
@@ -74,7 +79,7 @@ describe('pause integration', () => {
   it('setPause(false) shifts tabTimes by pause duration (preserving elapsed)', async () => {
     // Seed: pausedSince is 5 seconds ago, tabs last accessed 15 seconds ago
     const now = Date.now();
-    const PAUSED_SINCE = now - 5_000;
+    const PAUSED_SINCE = now - 5000;
     const LAST_ACCESSED = now - 15_000;
 
     store['tabTimes'] = { 42: LAST_ACCESSED };
@@ -153,7 +158,7 @@ describe('pause integration', () => {
     const now = Date.now();
     const PAUSED_SINCE = now - 20_000; // paused 20 seconds ago
     // Tab 7 was last accessed 5 seconds ago (DURING the pause)
-    const MID_PAUSE_ACCESS = now - 5_000;
+    const MID_PAUSE_ACCESS = now - 5000;
 
     store['tabTimes'] = { 7: MID_PAUSE_ACCESS };
     store['tabStages'] = { 7: 0 };
@@ -192,7 +197,7 @@ describe('pause integration', () => {
     // the in-memory idleSince must ALREADY be null.
     const now = Date.now();
     store['idleSince'] = now - 3_600_000;
-    store['pausedSince'] = now - 1_000;
+    store['pausedSince'] = now - 1000;
     store['tabTimes'] = { 1: now - 500 };
     store['tabStages'] = { 1: 0 };
 
@@ -206,10 +211,12 @@ describe('pause integration', () => {
     let observedIdleSinceAtPausedSinceWrite: number | null | 'not-seen' = 'not-seen';
     vi.mocked(browser.storage.local.remove).mockImplementation(async (keys: any) => {
       const list = typeof keys === 'string' ? [keys] : keys;
+
       if (list.includes('pausedSince')) {
         observedIdleSinceAtPausedSinceWrite = tracker.getIdleSinceInternal();
       }
-      for (const k of list) delete store[k];
+
+      for (const k of list) {delete store[k];}
     });
 
     await tracker.setPause(false);

@@ -21,13 +21,16 @@ const posFloat = fc.double({ min: 0.001, max: 1e9, noNaN: true, noDefaultInfinit
 const nonNegFloat = fc.double({ min: 0, max: 1e9, noNaN: true, noDefaultInfinity: true });
 
 const domainLabel = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
+
 // Force at least 2 labels to avoid single-label hostnames being resolved to IPs (e.g., "0" → "0.0.0.0")
 const hostname = fc.tuple(domainLabel, domainLabel).map(([a, b]) => `${a}.${b}`);
 
 const KNOWN_PREFIXES = ['\u23f3 ', '\ud83d\udca4 ', '\ud83d\udc7b '];
+
 const plainTitle = fc.string({ minLength: 0, maxLength: 50 }).filter(
   s => !KNOWN_PREFIXES.some(p => s.startsWith(p))
 );
+
 const agingPrefix = fc.constantFrom(...KNOWN_PREFIXES);
 
 // ============================================================
@@ -98,7 +101,9 @@ describe('computeAgingStage properties', () => {
         fc.double({ min: 0.01, max: 0.99, noNaN: true, noDefaultInfinity: true }),
         (timeout, ratio) => {
           const elapsed = timeout * ratio;
-          if (elapsed <= 0 || elapsed >= timeout) return;
+
+          if (elapsed <= 0 || elapsed >= timeout) {return;}
+
           const expected = Math.min(4, Math.floor((elapsed / timeout) * 5));
           expect(computeAgingStage(elapsed, timeout)).toBe(expected);
         }
@@ -123,6 +128,7 @@ describe('shouldClose properties', () => {
               expect(computeAgingStage(elapsed, timeout)).toBe(4);
             }
           }
+
           if (elapsed > 0 && timeout > 0 && computeAgingStage(elapsed, timeout) < 4) {
             expect(shouldClose(elapsed, timeout)).toBe(false);
           }
@@ -281,7 +287,7 @@ describe('isRestrictedUrl properties', () => {
 // isTabImmune
 // ============================================================
 describe('isTabImmune properties', () => {
-  const emptySettings = { minTabCount: 0, whitelistedDomains: [] as string[] };
+  const emptySettings = { minTabCount: 0, whitelistedDomains: [] as Array<string> };
 
   it('pinned tab is always immune', () => {
     fc.assert(
@@ -379,6 +385,7 @@ describe('isTabImmune properties', () => {
             audible: false,
             url: `https://${host}.notlisted.test/page`,
           };
+
           const activeId = tabId + 1; // different from tab
           const totalTabs = minCount + 1; // above floor
           expect(isTabImmune(tab, activeId, totalTabs, {
@@ -429,6 +436,7 @@ describe('stripAgingPrefix properties', () => {
     fc.assert(
       fc.property(agingPrefix, plainTitle, (prefix, title) => {
         const result = stripAgingPrefix(prefix + title);
+
         for (const p of KNOWN_PREFIXES) {
           expect(result.startsWith(p)).toBe(false);
         }
@@ -448,6 +456,7 @@ describe('capGraveyard properties', () => {
         fc.nat({ max: 100 }),
         (entries, maxSize) => {
           const result = capGraveyard(entries, maxSize);
+
           if (maxSize === 0) {
             expect(result.length).toBe(entries.length);
           } else {
@@ -479,6 +488,7 @@ describe('capGraveyard properties', () => {
         fc.nat({ max: 50 }),
         (entries, maxSize) => {
           const result = capGraveyard(entries, maxSize);
+
           for (let i = 0; i < result.length; i++) {
             expect(result[i]).toBe(entries[i]);
           }
@@ -556,6 +566,7 @@ describe('formatTime properties', () => {
 
   it('returns minutes for timestamps 1-59 minutes ago', () => {
     const now = Date.now();
+
     for (const mins of [1, 5, 30, 59]) {
       const result = formatTime(now - mins * 60_000);
       expect(result).toBe(`${mins}m ago`);
@@ -564,6 +575,7 @@ describe('formatTime properties', () => {
 
   it('returns hours for timestamps 1-23 hours ago', () => {
     const now = Date.now();
+
     for (const hrs of [1, 6, 12, 23]) {
       const result = formatTime(now - hrs * 3_600_000);
       expect(result).toBe(`${hrs}h ago`);
@@ -572,6 +584,7 @@ describe('formatTime properties', () => {
 
   it('returns days for timestamps 24+ hours ago', () => {
     const now = Date.now();
+
     for (const days of [1, 7, 30]) {
       const result = formatTime(now - days * 86_400_000);
       expect(result).toBe(`${days}d ago`);
@@ -597,19 +610,27 @@ describe('formatTime properties', () => {
           const now = Date.now();
           const newer = formatTime(now - Math.min(a, b));
           const older = formatTime(now - Math.max(a, b));
+
           // Extract numeric part (0 for "just now")
           const numOf = (s: string) => {
-            if (s === 'just now') return 0;
-            return parseInt(s);
+            if (s === 'just now') {return 0;}
+
+            return Number.parseInt(s);
           };
+
           const unitOf = (s: string) => {
-            if (s === 'just now') return 0;
-            if (s.includes('m ago')) return 1;
-            if (s.includes('h ago')) return 2;
+            if (s === 'just now') {return 0;}
+
+            if (s.includes('m ago')) {return 1;}
+
+            if (s.includes('h ago')) {return 2;}
+
             return 3; // d ago
           };
+
           const olderUnit = unitOf(older);
           const newerUnit = unitOf(newer);
+
           if (olderUnit !== newerUnit) {
             expect(olderUnit).toBeGreaterThanOrEqual(newerUnit);
           } else {
@@ -643,7 +664,9 @@ describe('defaultFavicon properties', () => {
     fc.assert(
       fc.property(
         fc.string().filter(s => {
-          try { new URL(s); return false; } catch { return true; }
+          try { new URL(s);
+
+ return false; } catch { return true; }
         }),
         (invalid) => {
           expect(defaultFavicon(invalid)).toBe('');
@@ -708,6 +731,7 @@ describe('sortGraveyard properties', () => {
         fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'recent');
+
           for (let i = 1; i < sorted.length; i++) {
             expect(sorted[i - 1].closedAt).toBeGreaterThanOrEqual(sorted[i].closedAt);
           }
@@ -722,6 +746,7 @@ describe('sortGraveyard properties', () => {
         fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'alpha');
+
           for (let i = 1; i < sorted.length; i++) {
             expect(sorted[i - 1].title.localeCompare(sorted[i].title)).toBeLessThanOrEqual(0);
           }
@@ -736,9 +761,11 @@ describe('sortGraveyard properties', () => {
         fc.array(graveyardEntry, { minLength: 2, maxLength: 20 }),
         (entries) => {
           const sorted = sortGraveyard(entries, 'domain');
+
           for (let i = 1; i < sorted.length; i++) {
             const cmp = sorted[i - 1].domain.localeCompare(sorted[i].domain);
             expect(cmp).toBeLessThanOrEqual(0);
+
             if (cmp === 0) {
               expect(sorted[i - 1].closedAt).toBeGreaterThanOrEqual(sorted[i].closedAt);
             }

@@ -35,6 +35,7 @@ function applyAging(message: Extract<BgToContentMsg, { type: 'UPDATE_AGING' }>):
 
 browser.runtime.onMessage.addListener((rawMessage: unknown) => {
   const message = rawMessage as BgToContentMsg;
+
   switch (message.type) {
     case 'UPDATE_AGING':
       applyAging(message);
@@ -58,7 +59,8 @@ browser.runtime
   .sendMessage({ type: 'CONTENT_READY' } satisfies ContentToBgMsg)
   .then((snapshot: unknown) => {
     const msg = snapshot as BgToContentMsg | null;
-    if (msg && msg.type === 'UPDATE_AGING') applyAging(msg);
+
+    if (msg && msg.type === 'UPDATE_AGING') {applyAging(msg);}
   })
   .catch(() => {});
 

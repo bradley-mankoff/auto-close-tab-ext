@@ -1,11 +1,11 @@
 import { chromium } from 'playwright';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { mkdirSync } from 'fs';
+import { resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const extPath = resolve(__dirname, '../dist/chrome');
 const outDir = resolve(__dirname, '../screenshots');
+
 mkdirSync(outDir, { recursive: true });
 
 async function main() {
@@ -34,7 +34,7 @@ async function main() {
 
   for (const url of urls) {
     const tab = await context.newPage();
-    await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+    await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
   }
 
   // Wait a moment for tabs to settle
@@ -50,8 +50,10 @@ async function main() {
   // Find the extension popup - need to find the extension ID first
   // Get the service worker to find the extension ID
   let extensionId = '';
+
   for (const sw of context.serviceWorkers()) {
     const url = sw.url();
+
     if (url.includes('chrome-extension://')) {
       extensionId = url.split('/')[2];
       break;
@@ -60,7 +62,8 @@ async function main() {
 
   if (!extensionId) {
     // Wait for service worker to register
-    const sw = await context.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => null);
+    const sw = await context.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
+
     if (sw) {
       extensionId = sw.url().split('/')[2];
     }
@@ -92,7 +95,7 @@ async function main() {
   console.log('Done! Screenshots in:', outDir);
 }
 
-main().catch(err => {
-  console.error(err);
+main().catch(error => {
+  console.error(error);
   process.exit(1);
 });

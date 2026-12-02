@@ -15,6 +15,7 @@ import { clearCachedTitle, clearAllCachedTitles } from './timer-manager';
 // In-memory cache, flushed to storage when dirty
 let tabTimes: Record<number, number> = {};
 let tabStages: Record<number, AgingStage> = {};
+
 // Tab ids focused at least once this session. Absence == unvisited. Persisted
 // so a service-worker recycle preserves it; reset with the session on restart.
 let visitedTabs = new Set<number>();
@@ -31,6 +32,7 @@ let initPromise: Promise<void> | null = null;
 // cross-session tab ids in that window could remove a restored tab. A recycle
 // inside a live browser (session marker present) is classified live at once.
 let sessionLive = false;
+
 // Monotonic timestamp (performance.now) of when the session first became
 // unclassified (marker absent). Used to bound the close-deferral: after
 // SESSION_CLASSIFY_GRACE_MS with no startup/install event, classify live.
@@ -38,6 +40,7 @@ let sessionLive = false;
 // onStartup. performance.now, not Date.now, so a wall-clock correction cannot
 // stall (backward) or prematurely satisfy (forward) the grace.
 let unclassifiedSince: number | null = null;
+
 export function isSessionLive(): boolean {
   return sessionLive;
 }
@@ -48,8 +51,9 @@ export function isSessionLive(): boolean {
  * browser is alive and ids are valid), classify it live so closing resumes.
  */
 export function classifyLiveIfGraceElapsed(): void {
-  if (sessionLive || unclassifiedSince === null) return;
-  if (performance.now() - unclassifiedSince >= SESSION_CLASSIFY_GRACE_MS) markSessionLive();
+  if (sessionLive || unclassifiedSince === null) {return;}
+
+  if (performance.now() - unclassifiedSince >= SESSION_CLASSIFY_GRACE_MS) {markSessionLive();}
 }
 
 // Serialize all operations that touch tabTimes/idleSince/pausedSince to avoid
@@ -61,11 +65,12 @@ export function ensureReady(freshInstall = false): Promise<void> {
   if (!initPromise) {
     initPromise = initTracker(freshInstall);
   }
+
   return initPromise;
 }
 
 export async function initTracker(freshInstall = false): Promise<void> {
-  if (initialized) return;
+  if (initialized) {return;}
 
   // Load persisted state
   tabTimes = await getTabTimes();
@@ -76,6 +81,7 @@ export async function initTracker(freshInstall = false): Promise<void> {
   // to the safe direction — treat as absent so open tabs are seeded visited
   // (worst case a genuinely-unvisited tab ages, never a wrongful protection).
   let visitedKeyAbsent = true;
+
   try {
     const visitedRaw = await browser.storage.local.get(STORAGE_KEYS.VISITED_TABS);
     visitedKeyAbsent = !(STORAGE_KEYS.VISITED_TABS in visitedRaw);
@@ -111,6 +117,7 @@ export async function initTracker(freshInstall = false): Promise<void> {
   // Remove entries for tabs that no longer exist
   for (const idStr of Object.keys(tabTimes)) {
     const id = Number(idStr);
+
     if (!openIds.has(id)) {
       delete tabTimes[id];
       delete tabStages[id];
@@ -123,6 +130,7 @@ export async function initTracker(freshInstall = false): Promise<void> {
   // adopt each new tab's own last-access time. A genuine browser restart resets
   // everything separately via resetTimersForNewSession.
   const now = Date.now();
+
   if (freshInstall) {
     for (const tab of tabs) {
       if (tab.id !== undefined) {
@@ -141,6 +149,7 @@ export async function initTracker(freshInstall = false): Promise<void> {
   // Prune locked tabs that no longer exist (stale IDs from previous sessions)
   const lockedTabs = await getLockedTabs();
   const prunedLocked = lockedTabs.filter(id => openIds.has(id));
+
   if (prunedLocked.length < lockedTabs.length) {
     await setLockedTabs(prunedLocked);
   }
@@ -159,17 +168,20 @@ export async function initTracker(freshInstall = false): Promise<void> {
   } else {
     // Prune visited ids for tabs no longer open. Preserved otherwise (recycle).
     let visitedPruned = false;
+
     for (const id of visitedTabs) {
       if (!openIds.has(id)) { visitedTabs.delete(id); visitedPruned = true; }
     }
-    if (visitedPruned) setVisitedTabs([...visitedTabs]).catch(() => {});
+
+    if (visitedPruned) {setVisitedTabs([...visitedTabs]).catch(() => {});}
   }
 
   // Recover active tab from the query. The active tab is immune from closure
   // (immunity check), and onActivated will refresh its timer on the next switch.
   // No need to touch tabTimes here — preserves persisted state correctly.
   const activeTab = tabs.find(t => t.active);
-  if (activeTab?.id) currentActiveTabId = activeTab.id;
+
+  if (activeTab?.id) {currentActiveTabId = activeTab.id;}
 
   await flush();
   initialized = true;
@@ -188,7 +200,9 @@ export function isLoaded(): boolean {
  */
 function applyShift(spanMs: number, now: number): void {
   const shift = Math.max(0, Math.min(spanMs, MAX_TIME_SHIFT_MS));
-  if (shift === 0) return;
+
+  if (shift === 0) {return;}
+
   shiftTabTimes(tabTimes, shift, now);
   dirty = true;
 }
@@ -201,9 +215,15 @@ function applyShift(spanMs: number, now: number): void {
 async function detectRecycle(): Promise<void> {
   try {
     const session = browser.storage.session;
-    if (!session) { sessionLive = true; return; }
+
+    if (!session) { sessionLive = true;
+
+ return; }
+
     const existing = await session.get(SESSION_MARKER_KEY);
-    if (existing?.[SESSION_MARKER_KEY] === true) sessionLive = true;
+
+    if (existing?.[SESSION_MARKER_KEY] === true) {sessionLive = true;}
+
     await session.set({ [SESSION_MARKER_KEY]: true });
   } catch {
     sessionLive = true;
@@ -229,7 +249,8 @@ export function markSessionLive(): void {
 
 async function isSystemIdle(): Promise<boolean> {
   try {
-    if (!browser.idle?.queryState) return false;
+    if (!browser.idle?.queryState) {return false;}
+
     return (await browser.idle.queryState(IDLE_DETECTION_SECONDS)) !== 'active';
   } catch {
     return false;
@@ -246,13 +267,14 @@ async function isSystemIdle(): Promise<boolean> {
  * unpause.
  */
 async function compensateInactiveTime(now: number): Promise<void> {
-  if (pausedSince !== null) return;
+  if (pausedSince !== null) {return;}
 
   if (idleSince !== null) {
     applyShift(now - idleSince, now);
     // Re-arm at `now` if still idle, else clear — a stale marker would make the
     // next idle -> active transition over-shift by the whole post-startup span.
     idleSince = (await isSystemIdle()) ? now : null;
+
     if (idleSince === null) {
       await browser.storage.local.remove(STORAGE_KEYS.IDLE_SINCE);
     } else {
@@ -286,25 +308,30 @@ export function resetTimersForNewSession(freshInstall = false): Promise<void> {
   const task = idleOpChain.then(async () => {
     await ensureReady();
     const now = Date.now();
+
     for (const id of Object.keys(tabTimes)) {
       tabTimes[Number(id)] = now;
       tabStages[Number(id)] = 0;
     }
+
     if (idleSince !== null) {
       idleSince = null;
       await browser.storage.local.remove(STORAGE_KEYS.IDLE_SINCE);
     }
+
     // A pause survives a restart (user intent), but its timestamp must rebase
     // to now: otherwise unpause would charge the entire browser-closed span.
     if (pausedSince !== null) {
       pausedSince = now;
       await setPausedSince(now);
     }
+
     // Tab ids are recycled across restarts — drop cached titles so an old
     // tab's title can't attach to an unrelated new tab with the same id.
     await clearAllCachedTitles();
     const locked = await getLockedTabs();
-    if (locked.length > 0) await setLockedTabs([]);
+
+    if (locked.length > 0) {await setLockedTabs([]);}
 
     // Visited-set policy for the new session. A fresh install always seeds the
     // already-open tabs as visited (never protect a user's existing tabs on
@@ -327,7 +354,9 @@ export function resetTimersForNewSession(freshInstall = false): Promise<void> {
     dirty = false;
     markSessionLive();
   });
+
   idleOpChain = task.catch(() => {}); // don't break the chain on error
+
   return task;
 }
 
@@ -355,12 +384,15 @@ export function getIdleSinceInternal(): number | null {
 export function setPause(paused: boolean): Promise<void> {
   const task = idleOpChain.then(async () => {
     await ensureReady();
+
     if (paused) {
-      if (pausedSince !== null) return; // already paused
+      if (pausedSince !== null) {return;} // already paused
+
       pausedSince = Date.now();
       await setPausedSince(pausedSince);
     } else {
-      if (pausedSince === null) return; // already running
+      if (pausedSince === null) {return;} // already running
+
       const now = Date.now();
       const shiftMs = now - pausedSince;
       // Atomic sync block: update ALL in-memory state before any await.
@@ -378,12 +410,15 @@ export function setPause(paused: boolean): Promise<void> {
       // Now persist — in-memory state is already consistent.
       await setPausedSince(null);
       await flush();
+
       if (hadStaleIdle) {
         await browser.storage.local.remove(STORAGE_KEYS.IDLE_SINCE);
       }
     }
   });
+
   idleOpChain = task.catch(() => {}); // don't break the chain on error
+
   return task;
 }
 
@@ -407,22 +442,25 @@ export async function recordNewTab(tabId: number): Promise<void> {
  * would let a background tab's self-navigation clear its unvisited protection.
  */
 export async function markVisited(tabId: number): Promise<void> {
-  if (visitedTabs.has(tabId)) return;
+  if (visitedTabs.has(tabId)) {return;}
+
   visitedTabs.add(tabId);
   await setVisitedTabs([...visitedTabs]);
 }
 
 /** Snapshot of visited tab ids, for immunity context. */
-export function getVisitedTabIds(): number[] {
+export function getVisitedTabIds(): Array<number> {
   return [...visitedTabs];
 }
 
 export function removeTab(tabId: number): void {
   delete tabTimes[tabId];
   delete tabStages[tabId];
+
   if (visitedTabs.delete(tabId)) {
     setVisitedTabs([...visitedTabs]).catch(() => {});
   }
+
   dirty = true;
 }
 
@@ -439,12 +477,13 @@ export function setStage(tabId: number, stage: AgingStage): void {
   dirty = true;
 }
 
-export function getAllTrackedTabIds(): number[] {
+export function getAllTrackedTabIds(): Array<number> {
   return Object.keys(tabTimes).map(Number);
 }
 
 export async function flush(): Promise<void> {
-  if (!dirty) return;
+  if (!dirty) {return;}
+
   // Snapshot + clear before the await: mutations during the write re-set dirty
   // so they are flushed on the next pass instead of being lost.
   const timesSnap = { ...tabTimes };
@@ -472,18 +511,20 @@ export function setupTabListeners(): void {
     tabStages[tabId] = 0;
     dirty = true;
     const newlyVisited = !visitedTabs.has(tabId);
-    if (newlyVisited) visitedTabs.add(tabId);
+
+    if (newlyVisited) {visitedTabs.add(tabId);}
 
     // Persist the visited set INDEPENDENTLY — not chained behind the timer
     // flush, so a timer-write failure cannot suppress the visited write and
     // leave the tab reloading as unvisited (and wrongly protected) after a
     // recycle.
-    if (newlyVisited) setVisitedTabs([...visitedTabs]).catch(() => {});
+    if (newlyVisited) {setVisitedTabs([...visitedTabs]).catch(() => {});}
 
     // Persist the leaving tab's timer (starts now, not on arrival) and this
     // tab's freshly-reset timer.
     (async () => {
-      if (prev !== undefined && prev !== tabId) await recordActivation(prev);
+      if (prev !== undefined && prev !== tabId) {await recordActivation(prev);}
+
       await flush();
     })().catch(() => {});
     browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
@@ -491,6 +532,7 @@ export function setupTabListeners(): void {
 
   browser.tabs.onCreated.addListener(async (tab) => {
     await ensureReady();
+
     if (tab.id !== undefined) {
       recordNewTab(tab.id).catch(() => {});
     }
@@ -506,6 +548,7 @@ export function setupTabListeners(): void {
   // Track URL changes as activity (user navigated)
   browser.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
     await ensureReady();
+
     if (changeInfo.url) {
       recordActivation(tabId).catch(() => {});
       browser.tabs.sendMessage(tabId, { type: 'RESET_AGING' }).catch(() => {});
@@ -514,7 +557,7 @@ export function setupTabListeners(): void {
 
   // Pause aging when system is idle/locked — we only age during active work time
   try {
-    if (!browser.idle?.onStateChanged) return;
+    if (!browser.idle?.onStateChanged) {return;}
 
     browser.idle.setDetectionInterval(IDLE_DETECTION_SECONDS);
 
@@ -524,9 +567,10 @@ export function setupTabListeners(): void {
     browser.idle.onStateChanged.addListener((state) => {
       idleOpChain = idleOpChain.then(async () => {
         await ensureReady();
+
         // While globally paused, pause handles all time accounting.
         // Idle tracking is suppressed to avoid double-compensation.
-        if (pausedSince !== null) return;
+        if (pausedSince !== null) {return;}
 
         if (state === 'active') {
           if (idleSince !== null) {
@@ -545,8 +589,8 @@ export function setupTabListeners(): void {
             await browser.storage.local.set({ [STORAGE_KEYS.IDLE_SINCE]: idleSince });
           }
         }
-      }).catch((err) => {
-        console.warn('[Aging Tabs] idle handler error:', err);
+      }).catch((error) => {
+        console.warn('[Aging Tabs] idle handler error:', error);
       });
     });
   } catch {

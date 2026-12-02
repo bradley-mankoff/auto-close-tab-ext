@@ -7,11 +7,13 @@ import { refreshVisualsForAllTabs, currentAgingMessageFor } from './timer-manage
 
 function isExtensionSender(sender: browser.Runtime.MessageSender): boolean {
   const extOrigin = browser.runtime.getURL('');
+
   return !!sender.url?.startsWith(extOrigin);
 }
 
 function isAllowedFaviconUrl(url: string): boolean {
   let parsed: URL;
+
   try {
     parsed = new URL(url);
   } catch {
@@ -29,6 +31,7 @@ function isAllowedFaviconUrl(url: string): boolean {
   // IPv6: loopback and unique-local (fc00::/7 -> fc.. / fd..). Bracketed form.
   if (host.startsWith('[')) {
     const inner = host.slice(1, -1);
+
     if (inner === '::1' || inner.startsWith('fc') || inner.startsWith('fd') ||
         inner.startsWith('fe80') /* link-local */) {
       return false;
@@ -43,6 +46,7 @@ function isAllowedFaviconUrl(url: string): boolean {
   // A bare hostname with no dot (e.g. "router", "nas") resolves only on the
   // local network — reject it; a real public favicon host is always dotted.
   const isIpLiteral = host.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+
   if (!isIpLiteral && !host.includes('.')) {
     return false;
   }
@@ -88,44 +92,58 @@ const FAVICON_FETCH_TIMEOUT_MS = 10_000;
 async function fetchFaviconDataUrl(url: string): Promise<string | null> {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), FAVICON_FETCH_TIMEOUT_MS);
+
   try {
     // redirect:'error' — do NOT follow redirects. Following them would issue a
     // second, privileged request to a page-chosen location (an internal host,
     // a router endpoint) before any re-validation could run. A favicon that
     // 30x-redirects simply isn't dimmed; correctness costs nothing here.
     const res = await fetch(url, { redirect: 'error', credentials: 'omit', signal: controller.signal });
-    if (!res.ok) return null;
+
+    if (!res.ok) {return null;}
 
     const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!contentType.startsWith('image/')) return null;
+
+    if (!contentType.startsWith('image/')) {return null;}
 
     const declared = res.headers.get('content-length');
-    if (declared && Number(declared) > MAX_FAVICON_BYTES) return null;
+
+    if (declared && Number(declared) > MAX_FAVICON_BYTES) {return null;}
 
     const reader = res.body?.getReader();
-    if (!reader) return null;
 
-    const chunks: Uint8Array[] = [];
+    if (!reader) {return null;}
+
+    const chunks: Array<Uint8Array> = [];
     let total = 0;
+
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
+
+      if (done) {break;}
+
       if (value) {
         total += value.byteLength;
+
         if (total > MAX_FAVICON_BYTES) {
           await reader.cancel().catch(() => {});
+
           return null;
         }
+
         chunks.push(value);
       }
     }
 
     const bytes = new Uint8Array(total);
     let offset = 0;
+
     for (const c of chunks) { bytes.set(c, offset); offset += c.byteLength; }
 
     let binary = '';
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+
+    for (let i = 0; i < bytes.length; i++) {binary += String.fromCharCode(bytes[i]);}
+
     return `data:${contentType};base64,${btoa(binary)}`;
   } finally {
     clearTimeout(deadline);
@@ -136,6 +154,7 @@ export function setupMessageListener(): void {
   browser.runtime.onMessage.addListener(
     (message: unknown, sender: browser.Runtime.MessageSender): Promise<any> | undefined => {
       const msg = message as ExtensionMessage;
+
       switch (msg.type) {
         // --- Content script messages (any sender) ---
 
@@ -144,14 +163,17 @@ export function setupMessageListener(): void {
           // one after an extension update) holds no state. Hand it the tab's
           // current aging so it paints correctly at once, rather than waiting
           // for the next stage transition — which at stage 4 never comes.
-          if (sender.tab?.id === undefined) return Promise.resolve(null);
+          if (sender.tab?.id === undefined) {return Promise.resolve(null);}
+
           return currentAgingMessageFor(sender.tab.id).catch(() => null);
 
         case 'FETCH_FAVICON_REQUEST': {
           const { url, requestId } = msg;
+
           if (!isAllowedFaviconUrl(url)) {
             return Promise.resolve({ ok: false });
           }
+
           return fetchFaviconDataUrl(url)
             .then(dataUrl => {
               if (dataUrl && sender.tab?.id) {
@@ -160,8 +182,10 @@ export function setupMessageListener(): void {
                   dataUrl,
                   requestId,
                 });
+
                 return { ok: true };
               }
+
               return { ok: false };
             })
             .catch(() => ({ ok: false }));
@@ -176,7 +200,8 @@ export function setupMessageListener(): void {
           // extension sender — content scripts may read the list but must not
           // trigger badge writes.
           return getGraveyard().then((entries) => {
-            if (isExtensionSender(sender)) syncBadge().catch(() => {});
+            if (isExtensionSender(sender)) {syncBadge().catch(() => {});}
+
             return entries;
           });
 
@@ -188,56 +213,69 @@ export function setupMessageListener(): void {
           return ensureReady().then(() => {
             const ids = getAllTrackedTabIds();
             const states: Record<number, { lastAccessed: number; stage: number }> = {};
+
             for (const id of ids) {
               const lastAccessed = getLastAccessed(id);
+
               if (lastAccessed !== undefined) {
                 states[id] = { lastAccessed, stage: getStage(id) };
               }
             }
+
             return states;
           });
 
         // --- Privileged operations (extension pages only) ---
 
         case 'RESTORE_TAB':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return restoreTab(msg.url).then(() => ({ ok: true }));
 
         case 'REMOVE_GRAVEYARD_ENTRY':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return removeEntry(msg.id).then(() => ({ ok: true }));
 
         case 'CLEAR_GRAVEYARD':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return clearAll().then(() => ({ ok: true }));
 
         case 'STASH_CURRENT_TAB': {
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           // Popup/options ask by role, not id: stash the active tab in the
           // current window. No tabId crosses the wire, so a hostile page
           // cannot stash (or probe) arbitrary tabs.
           return browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-            if (tab?.id === undefined) return { ok: false, error: 'No active tab' };
+            if (tab?.id === undefined) {return { ok: false, error: 'No active tab' };}
+
             return stashTab(tab.id);
           });
         }
+
         case 'SAVE_SETTINGS': {
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return saveSettings(msg.settings).then(stored => {
             // Push the new visuals to every tab now — stage-delta gating would
             // otherwise never repaint tabs already showing an effect the user
             // just turned off. Fire-and-forget; the caller only needs `stored`.
             refreshVisualsForAllTabs().catch(() => {});
+
             return stored;
           });
         }
 
         case 'LOCK_TAB':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return lockTab(msg.tabId).then(() => ({ ok: true }));
 
         case 'UNLOCK_TAB':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return unlockTab(msg.tabId).then(() => ({ ok: true }));
 
         case 'GET_LOCKED_TABS':
@@ -250,21 +288,24 @@ export function setupMessageListener(): void {
           return ensureReady().then(() => ({ paused: isPaused() }));
 
         case 'SET_PAUSE_STATE':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return setPause(!!msg.paused)
             .then(() => syncBadge())
             .then(() => ({ ok: true, paused: isPaused() }));
 
         case 'EXPORT_DATA':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return exportAllData();
 
         case 'IMPORT_DATA':
-          if (!isExtensionSender(sender)) return Promise.resolve({ ok: false });
+          if (!isExtensionSender(sender)) {return Promise.resolve({ ok: false });}
+
           return importData(msg.data)
             .then(() => syncBadge().catch(() => {}))
             .then(() => ({ ok: true }))
-            .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : 'Invalid data' }));
+            .catch((error) => ({ ok: false, error: error instanceof Error ? error.message : 'Invalid data' }));
 
         default:
           return undefined;

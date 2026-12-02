@@ -11,12 +11,11 @@
  */
 
 import { chromium } from 'playwright';
-import { execFileSync } from 'child_process';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { mkdirSync } from 'fs';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const EXT_PATH = resolve(__dirname, '../dist/chrome');
 const ROOT = resolve(__dirname, '..');
 const STORE_DIR = resolve(__dirname, '../screenshots/store');
@@ -42,6 +41,7 @@ const CAPTIONS = {
 
 // Build first
 console.log('Building...');
+
 execFileSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'pipe', shell: true });
 
 /**
@@ -55,21 +55,25 @@ async function wrapPopupShowcase(page, { scheme, caption }) {
     ({ scheme, caption }) => {
       const card = document.createElement('div');
       card.id = '__shot_card__';
+
       while (document.body.firstChild) {
-        card.appendChild(document.body.firstChild);
+        card.append(document.body.firstChild);
       }
-      document.body.appendChild(card);
+
+      document.body.append(card);
 
       const capEl = document.createElement('div');
       capEl.id = '__shot_caption__';
       capEl.textContent = caption;
-      document.body.appendChild(capEl);
+      document.body.append(capEl);
 
       const style = document.createElement('style');
+
       const bg =
         scheme === 'dark'
           ? 'linear-gradient(135deg,#0b1020 0%,#1e293b 55%,#111827 100%)'
           : 'linear-gradient(135deg,#f1f5f9 0%,#e0e7ff 55%,#f8fafc 100%)';
+
       const captionColor = scheme === 'dark' ? '#e2e8f0' : '#0f172a';
       style.textContent = `
         html, body {
@@ -106,7 +110,7 @@ async function wrapPopupShowcase(page, { scheme, caption }) {
           background: var(--bg, #fff);
         }
       `;
-      document.head.appendChild(style);
+      document.head.append(style);
     },
     { scheme, caption }
   );
@@ -117,7 +121,9 @@ async function shotPopup(context, extId, outDir, file, opts) {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extId}/popup/popup.html`);
   await page.waitForTimeout(600);
-  if (opts.prepare) await opts.prepare(page);
+
+  if (opts.prepare) {await opts.prepare(page);}
+
   await wrapPopupShowcase(page, { scheme: opts.scheme, caption: opts.caption });
   await page.screenshot({
     path: resolve(outDir, file),
@@ -159,21 +165,26 @@ async function generateForLocale(locale) {
         return w.url().split('/')[2];
       }
     }
+
     return null;
   }
 
   let extId = findExtId();
+
   if (!extId) {
-    const sw = await context.waitForEvent('serviceworker', { timeout: 15000 }).catch(() => null);
+    const sw = await context.waitForEvent('serviceworker', { timeout: 15_000 }).catch(() => null);
     extId = sw?.url().split('/')[2] ?? findExtId();
   }
+
   for (let i = 0; i < 10 && !extId; i++) {
     await warmup.waitForTimeout(500);
     extId = findExtId();
   }
+
   await warmup.close();
 
-  if (!extId) throw new Error('Failed to locate extension service worker');
+  if (!extId) {throw new Error('Failed to locate extension service worker');}
+
   console.log(`  Extension ID: ${extId}`);
 
   // Open several real tabs
@@ -184,10 +195,12 @@ async function generateForLocale(locale) {
     'https://en.wikipedia.org/wiki/Tab_(interface)',
     'https://stackoverflow.com',
   ];
+
   for (const url of urls) {
     const tab = await context.newPage();
-    await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+    await tab.goto(url, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => {});
   }
+
   await context.pages()[0].waitForTimeout(2000);
 
   // Seed graveyard
@@ -196,14 +209,14 @@ async function generateForLocale(locale) {
   await seedPage.waitForTimeout(800);
 
   const graveyardEntries = [
-    { id: 'demo-1', url: 'https://react.dev/learn', title: 'Quick Start - React', faviconUrl: '', closedAt: Date.now() - 120000, domain: 'react.dev' },
-    { id: 'demo-2', url: 'https://docs.python.org/3/tutorial/', title: 'The Python Tutorial', faviconUrl: '', closedAt: Date.now() - 300000, domain: 'docs.python.org' },
-    { id: 'demo-3', url: 'https://news.ycombinator.com/item?id=12345', title: 'Show HN: I built an AI that writes tests', faviconUrl: '', closedAt: Date.now() - 600000, domain: 'news.ycombinator.com' },
-    { id: 'demo-4', url: 'https://github.com/nickolay/aging-tabs', title: 'aging-tabs: Auto-close inactive browser tabs', faviconUrl: '', closedAt: Date.now() - 900000, domain: 'github.com' },
-    { id: 'demo-5', url: 'https://stackoverflow.com/questions/12345', title: 'How to properly handle tab lifecycle in MV3?', faviconUrl: '', closedAt: Date.now() - 1200000, domain: 'stackoverflow.com' },
-    { id: 'demo-6', url: 'https://developer.chrome.com/docs/extensions', title: 'Chrome Extensions documentation', faviconUrl: '', closedAt: Date.now() - 1800000, domain: 'developer.chrome.com' },
-    { id: 'demo-7', url: 'https://addons.mozilla.org/firefox/addon/aging-tabs', title: 'Aging Tabs - Firefox addon', faviconUrl: '', closedAt: Date.now() - 3600000, domain: 'addons.mozilla.org' },
-    { id: 'demo-8', url: 'https://www.typescriptlang.org/docs/', title: 'TypeScript: Documentation', faviconUrl: '', closedAt: Date.now() - 7200000, domain: 'typescriptlang.org' },
+    { id: 'demo-1', url: 'https://react.dev/learn', title: 'Quick Start - React', faviconUrl: '', closedAt: Date.now() - 120_000, domain: 'react.dev' },
+    { id: 'demo-2', url: 'https://docs.python.org/3/tutorial/', title: 'The Python Tutorial', faviconUrl: '', closedAt: Date.now() - 300_000, domain: 'docs.python.org' },
+    { id: 'demo-3', url: 'https://news.ycombinator.com/item?id=12345', title: 'Show HN: I built an AI that writes tests', faviconUrl: '', closedAt: Date.now() - 600_000, domain: 'news.ycombinator.com' },
+    { id: 'demo-4', url: 'https://github.com/nickolay/aging-tabs', title: 'aging-tabs: Auto-close inactive browser tabs', faviconUrl: '', closedAt: Date.now() - 900_000, domain: 'github.com' },
+    { id: 'demo-5', url: 'https://stackoverflow.com/questions/12345', title: 'How to properly handle tab lifecycle in MV3?', faviconUrl: '', closedAt: Date.now() - 1_200_000, domain: 'stackoverflow.com' },
+    { id: 'demo-6', url: 'https://developer.chrome.com/docs/extensions', title: 'Chrome Extensions documentation', faviconUrl: '', closedAt: Date.now() - 1_800_000, domain: 'developer.chrome.com' },
+    { id: 'demo-7', url: 'https://addons.mozilla.org/firefox/addon/aging-tabs', title: 'Aging Tabs - Firefox addon', faviconUrl: '', closedAt: Date.now() - 3_600_000, domain: 'addons.mozilla.org' },
+    { id: 'demo-8', url: 'https://www.typescriptlang.org/docs/', title: 'TypeScript: Documentation', faviconUrl: '', closedAt: Date.now() - 7_200_000, domain: 'typescriptlang.org' },
   ];
 
   await seedPage.evaluate(async (data) => {
@@ -284,6 +297,7 @@ async function generateForLocale(locale) {
 const args = process.argv.slice(2);
 const doAll = args.includes('--all');
 const localeArg = args.find(a => a.startsWith('--locale='));
+
 const locales = doAll
   ? ['en', 'ru']
   : localeArg
@@ -293,4 +307,5 @@ const locales = doAll
 for (const locale of locales) {
   await generateForLocale(locale);
 }
+
 console.log('\nDone!');

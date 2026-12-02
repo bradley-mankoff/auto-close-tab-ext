@@ -25,9 +25,11 @@ export function createEntryElement(
   item.tabIndex = 0;
   item.setAttribute('role', 'button');
   item.setAttribute('aria-label', entry.title);
+
   if (opts.storeEntryId) {
     item.dataset.entryId = entry.id;
   }
+
   // Keyboard parity with mouse click (delegated handlers listen for click).
   item.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -44,6 +46,7 @@ export function createEntryElement(
   favicon.loading = 'lazy';
   favicon.decoding = 'async';
   favicon.onerror = () => { favicon.src = FALLBACK_FAVICON; };
+
   const info = document.createElement('div');
   info.className = 'info';
 
@@ -57,16 +60,16 @@ export function createEntryElement(
   domainSpan.textContent = entry.domain;
   domainSpan.title = entry.url;
 
-  info.appendChild(titleSpan);
-  info.appendChild(domainSpan);
+  info.append(titleSpan);
+  info.append(domainSpan);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'tab-time';
   timeSpan.textContent = formatTimeI18n(entry.closedAt);
 
-  item.appendChild(favicon);
-  item.appendChild(info);
-  item.appendChild(timeSpan);
+  item.append(favicon);
+  item.append(info);
+  item.append(timeSpan);
 
   if (opts.showRemoveButton) {
     const removeBtn = document.createElement('button');
@@ -76,7 +79,7 @@ export function createEntryElement(
     removeBtn.title = label;
     removeBtn.setAttribute('aria-label', label);
     removeBtn.textContent = '\u00d7';
-    item.appendChild(removeBtn);
+    item.append(removeBtn);
   }
 
   return item;

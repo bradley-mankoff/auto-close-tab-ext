@@ -7,11 +7,10 @@
  */
 
 import { chromium } from 'playwright';
-import { readFile } from 'fs/promises';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const ICONS_DIR = resolve(__dirname, '../src/icons');
 
 const SIZES = [16, 32, 48, 128];
@@ -23,7 +22,7 @@ async function main() {
   for (const size of SIZES) {
     const svgPath = resolve(ICONS_DIR, `icon-${size}.svg`);
     const pngPath = resolve(ICONS_DIR, `icon-${size}.png`);
-    const svg = await readFile(svgPath, 'utf-8');
+    const svg = await readFile(svgPath, 'utf8');
 
     const page = await context.newPage();
     await page.setViewportSize({ width: size, height: size });
@@ -36,7 +35,9 @@ async function main() {
     // Force the SVG to fill the viewport in case it has explicit smaller dims.
     await page.evaluate((s) => {
       const svg = document.querySelector('svg');
-      if (!svg) return;
+
+      if (!svg) {return;}
+
       svg.setAttribute('width', String(s));
       svg.setAttribute('height', String(s));
     }, size);
@@ -54,7 +55,7 @@ async function main() {
   await browser.close();
 }
 
-main().catch((err) => {
-  console.error(err);
+main().catch((error) => {
+  console.error(error);
   process.exit(1);
 });

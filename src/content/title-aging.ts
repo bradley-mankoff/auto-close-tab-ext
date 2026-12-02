@@ -8,6 +8,7 @@ let observer: MutationObserver | null = null;
 let ignoreNextMutation = false;
 let blinkInterval: ReturnType<typeof setInterval> | null = null;
 let blinkState = false;
+
 // Whether the static emoji prefix is currently wanted. Tracked so the title
 // MutationObserver reapplies the prefix only when it was actually enabled.
 let prefixEnabled = false;
@@ -17,6 +18,7 @@ function applyPrefix(stage: AgingStage): void {
   const baseTitle = originalTitle ?? stripAgingPrefix(document.title);
 
   ignoreNextMutation = true;
+
   if (prefix) {
     document.title = prefix + baseTitle;
   } else {
@@ -32,7 +34,8 @@ const BLINK_SPEED: Partial<Record<AgingStage, number>> = {
 
 function startBlink(stage: AgingStage): void {
   const speed = BLINK_SPEED[stage];
-  if (!speed) return;
+
+  if (!speed) {return;}
 
   const baseTitle = originalTitle ?? stripAgingPrefix(document.title);
 
@@ -45,6 +48,7 @@ function startBlink(stage: AgingStage): void {
   blinkInterval = setInterval(() => {
     ignoreNextMutation = true;
     blinkState = !blinkState;
+
     if (stage === 4) {
       document.title = blinkState ? '\u26a0\ufe0f ' + BLINK_CLOSING_TEXT : baseTitle;
     } else {
@@ -66,6 +70,7 @@ function stopBlink(): void {
 function onTitleMutation(): void {
   if (ignoreNextMutation) {
     ignoreNextMutation = false;
+
     return;
   }
 
@@ -79,7 +84,8 @@ function onTitleMutation(): void {
 }
 
 function observeTitleElement(titleEl: Element): void {
-  if (observer) observer.disconnect();
+  if (observer) {observer.disconnect();}
+
   observer = new MutationObserver(onTitleMutation);
   observer.observe(titleEl, { childList: true, characterData: true, subtree: true });
 }
@@ -88,16 +94,20 @@ let headObserver: MutationObserver | null = null;
 
 function setupObserver(): void {
   const titleEl = document.querySelector('title');
+
   if (titleEl) {
     observeTitleElement(titleEl);
+
     return;
   }
 
   // No <title> yet — watch <head> for its appearance
-  if (headObserver) return;
+  if (headObserver) {return;}
+
   const head = document.head || document.documentElement;
   headObserver = new MutationObserver(() => {
     const el = document.querySelector('title');
+
     if (el) {
       headObserver!.disconnect();
       headObserver = null;
@@ -116,6 +126,7 @@ export function handleTitleAging(
 
   if (stage === 0) {
     resetTitle();
+
     return;
   }
 
@@ -131,6 +142,7 @@ export function handleTitleAging(
     startBlink(stage);
   } else {
     stopBlink();
+
     // With no prefix and no blink at this stage there is nothing to show; make
     // sure any earlier prefix is cleared rather than left frozen.
     if (opts.prefix) {
@@ -146,6 +158,7 @@ export function resetTitle(): void {
   currentStage = 0;
   prefixEnabled = false;
   stopBlink();
+
   if (originalTitle !== null) {
     ignoreNextMutation = true;
     document.title = originalTitle;

@@ -12,12 +12,14 @@ vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: string | string[] | Record<string, unknown>) => {
+        get: vi.fn(async (keys: string | Array<string> | Record<string, unknown>) => {
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
+
           for (const k of keyList) {
-            if (k in store) result[k] = clone(store[k]);
+            if (k in store) {result[k] = clone(store[k]);}
           }
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
@@ -25,9 +27,10 @@ vi.mock('webextension-polyfill', () => ({
             store[k] = clone(v);
           }
         }),
-        remove: vi.fn(async (keys: string | string[]) => {
+        remove: vi.fn(async (keys: string | Array<string>) => {
           const list = typeof keys === 'string' ? [keys] : keys;
-          for (const k of list) delete store[k];
+
+          for (const k of list) {delete store[k];}
         }),
       },
     },
@@ -36,14 +39,15 @@ vi.mock('webextension-polyfill', () => ({
 
 describe('storage hardening', () => {
   beforeEach(() => {
-    for (const key of Object.keys(store)) delete store[key];
+    for (const key of Object.keys(store)) {delete store[key];}
+
     vi.resetModules();
   });
 
   it('saveSettings rejects NaN minTabCount/graveyardMaxSize (floor bypass)', async () => {
     // Dynamic import: vi.resetModules per test requires fresh module registry.
     const { saveSettings } = await import('../shared/storage');
-    const updated = await saveSettings({ minTabCount: NaN, graveyardMaxSize: NaN } as unknown as Partial<Settings>);
+    const updated = await saveSettings({ minTabCount: Number.NaN, graveyardMaxSize: Number.NaN });
     expect(Number.isFinite(updated.minTabCount)).toBe(true);
     expect(Number.isFinite(updated.graveyardMaxSize)).toBe(true);
     expect(updated.minTabCount).toBe(3);
@@ -84,15 +88,17 @@ describe('storage hardening', () => {
   it('importData drops entries with non-finite closedAt and dedupes locks', async () => {
     // Dynamic import: vi.resetModules per test requires fresh module registry.
     const { importData } = await import('../shared/storage');
+
     const payload = JSON.stringify({
       graveyard: [
         { id: 'good', url: 'https://a.com', title: 'A', closedAt: Date.now() },
-        { id: 'nan', url: 'https://b.com', title: 'B', closedAt: NaN },
+        { id: 'nan', url: 'https://b.com', title: 'B', closedAt: Number.NaN },
         { id: 'inf', url: 'https://c.com', title: 'C', closedAt: Infinity },
         { url: 5, title: 'bad', closedAt: 1 },
       ],
-      lockedTabs: [3, 'x', NaN, Infinity, -1, 3],
+      lockedTabs: [3, 'x', Number.NaN, Infinity, -1, 3],
     });
+
     await importData(payload);
     const stored = store['graveyard'] as Array<{ id: string }>;
     expect(stored.length).toBe(1);

@@ -12,7 +12,7 @@ export interface Settings {
   titleBlink: boolean;
   // Explicit minute marks at which stages 1..4 begin. null = derive them from
   // the timeout as even fractions, which is the original behaviour.
-  stageThresholdMinutes: number[] | null;
+  stageThresholdMinutes: Array<number> | null;
   closeEmptyTabs: boolean;
   protectGroupedTabs: boolean;
   // Opt-in: a tab never focused this session is immune (its timer starts only on
@@ -29,7 +29,7 @@ export interface Settings {
   // Count the minTabCount floor inside each window instead of across every
   // window. Off (default) keeps the original browser-wide floor.
   countTabsPerWindow: boolean;
-  whitelistedDomains: string[];
+  whitelistedDomains: Array<string>;
 }
 
 // --- Graveyard ---
@@ -109,8 +109,8 @@ export interface StorageSchema {
   settings: Settings;
   tabTimes: Record<number, number>;
   tabStages: Record<number, AgingStage>;
-  graveyard: GraveyardEntry[];
-  lockedTabs: number[];
+  graveyard: Array<GraveyardEntry>;
+  lockedTabs: Array<number>;
   // Timestamp when aging was globally paused. null = not paused.
   // On unpause, all tabTimes are shifted forward by (now - pausedSince),
   // capped at `now` for tabs activated during the pause.

@@ -6,14 +6,13 @@
  */
 
 import { chromium } from 'playwright';
-import { createServer } from 'http';
-import { execFileSync } from 'child_process';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { writeFileSync, unlinkSync, mkdtempSync } from 'fs';
-import { tmpdir } from 'os';
+import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const EXT_PATH = resolve(__dirname, '../dist/chrome');
 const ROOT = resolve(__dirname, '..');
 
@@ -41,8 +40,9 @@ async function launchWithExtension() {
     viewport: { width: 1280, height: 800 },
   });
 
-  const sw = await context.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => null);
+  const sw = await context.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
   extId = sw?.url().split('/')[2];
+
   if (!extId) {
     for (const w of context.serviceWorkers()) {
       if (w.url().includes('chrome-extension://')) {
@@ -57,6 +57,7 @@ async function openPopup() {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extId}/popup/popup.html`);
   await page.waitForTimeout(500);
+
   return page;
 }
 
@@ -64,6 +65,7 @@ async function openOptions() {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extId}/options/options.html`);
   await page.waitForTimeout(500);
+
   return page;
 }
 
@@ -81,6 +83,7 @@ async function startFaviconFixture() {
     res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
     res.end(svg);
   });
+
   await new Promise(r => iconServer.listen(0, '127.0.0.1', r));
   const iconPort = iconServer.address().port;
 
@@ -97,15 +100,19 @@ async function startFaviconFixture() {
     if (req.url.endsWith('.svg')) {
       res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
       res.end(svg);
+
       return;
     }
+
     res.writeHead(200, { 'Content-Type': 'text/html' });
     res.end(`<!doctype html><html><head><title>Fixture Page</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"></head><body><h1>fixture</h1></body></html>`);
   });
+
   await new Promise(r => sameServer.listen(0, '127.0.0.1', r));
 
   testServers.push(iconServer, crossServer, sameServer);
+
   return {
     crossOriginPage: `http://127.0.0.1:${crossServer.address().port}/`,
     sameOriginPage: `http://127.0.0.1:${sameServer.address().port}/`,
@@ -113,7 +120,8 @@ async function startFaviconFixture() {
 }
 
 function closeTestServers() {
-  for (const s of testServers) s.close();
+  for (const s of testServers) {s.close();}
+
   testServers.length = 0;
 }
 
@@ -121,6 +129,7 @@ function closeTestServers() {
 function readIconState(page) {
   return page.evaluate(() => {
     const links = [...document.querySelectorAll('link[rel~="icon" i], link[rel="shortcut icon" i]')];
+
     return {
       title: document.title,
       dimmed: links.some(l => l.href.startsWith('data:image/png')),
@@ -133,7 +142,7 @@ function readIconState(page) {
  * sampling until `predicate` holds or the budget runs out. Returns the last
  * sample either way so callers can assert on it.
  */
-async function ageAndSample(url, predicate, budgetMs = 100000) {
+async function ageAndSample(url, predicate, budgetMs = 100_000) {
   const page = await context.newPage();
   await page.goto(url);
   const parking = await context.newPage();
@@ -141,27 +150,33 @@ async function ageAndSample(url, predicate, budgetMs = 100000) {
 
   let last = await readIconState(page);
   const deadline = Date.now() + budgetMs;
+
   while (Date.now() < deadline) {
     await parking.waitForTimeout(5000);
+
     try {
       last = await readIconState(page);
-    } catch (err) {
+    } catch (error) {
       await parking.close();
-      throw new Error(`Fixture tab disappeared mid-measurement: ${err.message}`);
+      throw new Error(`Fixture tab disappeared mid-measurement: ${error.message}`, { cause: error });
     }
-    if (predicate(last)) break;
+
+    if (predicate(last)) {break;}
   }
 
   // Ask the extension what it believes, so a stalled run reports why.
   const probe = await openOptions();
+
   const tabStates = await probe.evaluate(async () => {
     try { return await browser.runtime.sendMessage({ type: 'GET_TAB_STATES' }); } catch { return null; }
   });
+
   await probe.close();
   await parking.close();
   await page.close().catch(() => {});
 
   const seenStages = tabStates ? Object.values(tabStates).map(s => s.stage) : [];
+
   return { last, aged: seenStages.some(s => s > 0), seenStages };
 }
 
@@ -178,10 +193,11 @@ async function importGraveyardEntries(page, entries) {
   const data = JSON.stringify({
     graveyard: entries,
   });
+
   await page.evaluate(async (jsonStr) => {
     try {
       await browser.runtime.sendMessage({ type: 'IMPORT_DATA', data: jsonStr });
-    } catch (e) {
+    } catch {
       // swallow — import may throw on partial data but still writes graveyard
     }
   }, data);
@@ -192,12 +208,13 @@ function makeEntry(id, title, url) {
   const domain = (() => {
     try { return new URL(url).hostname; } catch { return ''; }
   })();
+
   return {
     id,
     url,
     title,
     faviconUrl: '',
-    closedAt: Date.now() - Math.floor(Math.random() * 100000),
+    closedAt: Date.now() - Math.floor(Math.random() * 100_000),
     domain,
   };
 }
@@ -205,13 +222,17 @@ function makeEntry(id, title, url) {
 // --- Scenarios ---
 
 const scenarios = [];
+
 function scenario(name, fn) { scenarios.push({ name, fn }); }
 
 scenario('Extension loads without crash', async () => {
-  if (!extId) throw new Error('Extension ID not found — background crashed');
+  if (!extId) {throw new Error('Extension ID not found — background crashed');}
+
   const popup = await openPopup();
   const title = await popup.textContent('.title');
-  if (!title?.includes('Aging Tabs')) throw new Error(`Popup title: "${title}"`);
+
+  if (!title?.includes('Aging Tabs')) {throw new Error(`Popup title: "${title}"`);}
+
   await popup.close();
 });
 
@@ -222,16 +243,20 @@ scenario('Extension loads without crash', async () => {
 scenario('Restore tab from graveyard', async () => {
   const popup = await openPopup();
   const items = await popup.$$('.graveyard-item');
+
   if (items.length === 0) {
     // No entries — test passes (nothing to validate, no prior close scenario)
     await popup.close();
+
     return;
   }
 
   const countBefore = context.pages().length;
   await items[0].click();
   await popup.waitForTimeout(1000);
-  if (context.pages().length <= countBefore) throw new Error('Tab not restored');
+
+  if (context.pages().length <= countBefore) {throw new Error('Tab not restored');}
+
   await popup.close();
 });
 
@@ -241,10 +266,12 @@ scenario('Restricted URLs survive past timeout', async () => {
   await restricted.goto('about:blank');
   const other = await context.newPage();
   await other.bringToFront();
-  await other.waitForTimeout(75000);
+  await other.waitForTimeout(75_000);
 
   const aboutPages = context.pages().filter(p => p.url() === 'about:blank');
-  if (aboutPages.length === 0) throw new Error('Restricted tabs should survive');
+
+  if (aboutPages.length === 0) {throw new Error('Restricted tabs should survive');}
+
   await restricted.close();
   await other.close();
 });
@@ -257,7 +284,9 @@ scenario('Settings save and apply', async () => {
   await options.reload();
   await options.waitForTimeout(500);
   const value = await options.inputValue('#timeout');
-  if (value !== '42') throw new Error(`Expected "42", got "${value}"`);
+
+  if (value !== '42') {throw new Error(`Expected "42", got "${value}"`);}
+
   await options.fill('#timeout', '30');
   await options.click('#btn-save');
   await options.close();
@@ -266,29 +295,39 @@ scenario('Settings save and apply', async () => {
 scenario('Search filters graveyard', async () => {
   const popup = await openPopup();
   const allItems = await popup.$$('.graveyard-item');
-  if (allItems.length === 0) { await popup.close(); return; }
+
+  if (allItems.length === 0) { await popup.close();
+
+ return; }
 
   await popup.fill('#search', 'zzzznonexistentzzzz');
   await popup.waitForTimeout(200);
   const filtered = await popup.$$('.graveyard-item');
-  if (filtered.length !== 0) throw new Error(`Should filter all, found ${filtered.length}`);
+
+  if (filtered.length !== 0) {throw new Error(`Should filter all, found ${filtered.length}`);}
 
   await popup.fill('#search', '');
   await popup.waitForTimeout(200);
   const restored = await popup.$$('.graveyard-item');
-  if (restored.length !== allItems.length) throw new Error('Clear search should restore all');
+
+  if (restored.length !== allItems.length) {throw new Error('Clear search should restore all');}
+
   await popup.close();
 });
 
 scenario('Sort changes graveyard order', async () => {
   const popup = await openPopup();
   const items = await popup.$$('.graveyard-item');
-  if (items.length < 2) { await popup.close(); return; }
+
+  if (items.length < 2) { await popup.close();
+
+ return; }
 
   await popup.selectOption('#sort-mode', 'alpha');
   await popup.waitForTimeout(200);
   const sorted = await popup.$$('.graveyard-item');
-  if (!sorted.length) throw new Error('Sort produced empty list');
+
+  if (!sorted.length) {throw new Error('Sort produced empty list');}
 
   await popup.selectOption('#sort-mode', 'recent');
   await popup.close();
@@ -305,17 +344,20 @@ scenario('Lock via message API', async () => {
   const lockResult = await options.evaluate(async () => {
     try {
       return await browser.runtime.sendMessage({ type: 'LOCK_TAB', tabId: 42 });
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
-  if (lockResult?.error) throw new Error(`LOCK_TAB failed: ${lockResult.error}`);
+
+  if (lockResult?.error) {throw new Error(`LOCK_TAB failed: ${lockResult.error}`);}
 
   // Verify locked
   const locked = await options.evaluate(async () => {
     try {
       return await browser.runtime.sendMessage({ type: 'GET_LOCKED_TABS' });
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
-  if (locked?.error) throw new Error(`GET_LOCKED_TABS failed: ${locked.error}`);
+
+  if (locked?.error) {throw new Error(`GET_LOCKED_TABS failed: ${locked.error}`);}
+
   if (!Array.isArray(locked) || !locked.includes(42)) {
     throw new Error(`Expected locked tabs to contain 42, got: ${JSON.stringify(locked)}`);
   }
@@ -324,17 +366,20 @@ scenario('Lock via message API', async () => {
   const unlockResult = await options.evaluate(async () => {
     try {
       return await browser.runtime.sendMessage({ type: 'UNLOCK_TAB', tabId: 42 });
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
-  if (unlockResult?.error) throw new Error(`UNLOCK_TAB failed: ${unlockResult.error}`);
+
+  if (unlockResult?.error) {throw new Error(`UNLOCK_TAB failed: ${unlockResult.error}`);}
 
   // Verify unlocked
   const lockedAfter = await options.evaluate(async () => {
     try {
       return await browser.runtime.sendMessage({ type: 'GET_LOCKED_TABS' });
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
-  if (lockedAfter?.error) throw new Error(`GET_LOCKED_TABS after unlock failed: ${lockedAfter.error}`);
+
+  if (lockedAfter?.error) {throw new Error(`GET_LOCKED_TABS after unlock failed: ${lockedAfter.error}`);}
+
   if (Array.isArray(lockedAfter) && lockedAfter.includes(42)) {
     throw new Error('Tab 42 should have been unlocked');
   }
@@ -349,16 +394,17 @@ scenario('Lock persistence after reload', async () => {
   await options1.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'LOCK_TAB', tabId: 999 });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options1.close();
 
   // Reopen options and check persistence
   const options2 = await openOptions();
+
   const locked = await options2.evaluate(async () => {
     try {
       return await browser.runtime.sendMessage({ type: 'GET_LOCKED_TABS' });
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
 
   if (!Array.isArray(locked) || !locked.includes(999)) {
@@ -369,7 +415,7 @@ scenario('Lock persistence after reload', async () => {
   await options2.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'UNLOCK_TAB', tabId: 999 });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options2.close();
 });
@@ -386,13 +432,14 @@ scenario('Export/Import round-trip', async () => {
     options1.waitForEvent('download'),
     options1.click('#btn-export'),
   ]);
+
   const downloadPath = await download.path();
 
   // Clear graveyard and change timeout to 5
   await options1.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options1.fill('#timeout', '5');
   await options1.click('#btn-save');
@@ -407,7 +454,8 @@ scenario('Export/Import round-trip', async () => {
   await options1.reload();
   await options1.waitForTimeout(500);
   const value = await options1.inputValue('#timeout');
-  if (value !== '77') throw new Error(`Expected timeout "77" after import, got "${value}"`);
+
+  if (value !== '77') {throw new Error(`Expected timeout "77" after import, got "${value}"`);}
 
   // Cleanup: restore default
   await options1.fill('#timeout', '30');
@@ -424,29 +472,34 @@ scenario('Remove single graveyard entry', async () => {
     makeEntry('rm-entry-2', 'Beta Page', 'https://beta.example.com'),
     makeEntry('rm-entry-3', 'Gamma Page', 'https://gamma.example.com'),
   ];
+
   await importGraveyardEntries(options, entries);
   await options.close();
 
   // Open popup, verify 3 items
   const popup = await openPopup();
   let items = await popup.$$('.graveyard-item');
-  if (items.length !== 3) throw new Error(`Expected 3 items, got ${items.length}`);
+
+  if (items.length !== 3) {throw new Error(`Expected 3 items, got ${items.length}`);}
 
   // Click remove on second item — force-click since .btn-remove has opacity:0 until hover
   const removeBtn = await items[1].$('.btn-remove');
-  if (!removeBtn) throw new Error('No .btn-remove found on second item');
+
+  if (!removeBtn) {throw new Error('No .btn-remove found on second item');}
+
   await removeBtn.evaluate(btn => btn.click());
   await popup.waitForTimeout(500);
 
   // Verify 2 items remain
   items = await popup.$$('.graveyard-item');
-  if (items.length !== 2) throw new Error(`Expected 2 items after removal, got ${items.length}`);
+
+  if (items.length !== 2) {throw new Error(`Expected 2 items after removal, got ${items.length}`);}
 
   // Cleanup
   await popup.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await popup.close();
 });
@@ -460,23 +513,27 @@ scenario('Clear all graveyard', async () => {
     makeEntry('clear-2', 'Page Two', 'https://two.example.com'),
     makeEntry('clear-3', 'Page Three', 'https://three.example.com'),
   ];
+
   await importGraveyardEntries(options, entries);
   await options.close();
 
   // Open popup, click clear all
   const popup = await openPopup();
   let items = await popup.$$('.graveyard-item');
-  if (items.length !== 3) throw new Error(`Expected 3 items before clear, got ${items.length}`);
+
+  if (items.length !== 3) {throw new Error(`Expected 3 items before clear, got ${items.length}`);}
 
   await popup.click('#btn-clear');
   await popup.waitForTimeout(500);
 
   // Verify 0 items and empty-state visible
   items = await popup.$$('.graveyard-item');
-  if (items.length !== 0) throw new Error(`Expected 0 items after clear, got ${items.length}`);
+
+  if (items.length !== 0) {throw new Error(`Expected 0 items after clear, got ${items.length}`);}
 
   const emptyState = await popup.$('.empty-state');
-  if (!emptyState) throw new Error('Empty-state element not visible after clearing');
+
+  if (!emptyState) {throw new Error('Empty-state element not visible after clearing');}
 
   await popup.close();
 });
@@ -489,6 +546,7 @@ scenario('Badge count', async () => {
     makeEntry('badge-1', 'Badge Page 1', 'https://badge1.example.com'),
     makeEntry('badge-2', 'Badge Page 2', 'https://badge2.example.com'),
   ];
+
   await importGraveyardEntries(options, entries);
 
   // Badge update happens in background on import; need to trigger syncBadge.
@@ -499,7 +557,7 @@ scenario('Badge count', async () => {
   const badge = await options.evaluate(async () => {
     try {
       return await browser.action.getBadgeText({});
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
 
   if (badge !== '2') {
@@ -511,15 +569,17 @@ scenario('Badge count', async () => {
     const badge2 = await options.evaluate(async () => {
       try {
         return await browser.action.getBadgeText({});
-      } catch (e) { return { error: e.message }; }
+      } catch (error) { return { error: error.message }; }
     });
+
     if (badge2 !== '2') {
       // Verify graveyard has 2 entries even if badge was not auto-synced
       const graveyard = await options.evaluate(async () => {
         try {
           return await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' });
-        } catch (e) { return []; }
+        } catch { return []; }
       });
+
       if (!Array.isArray(graveyard) || graveyard.length !== 2) {
         throw new Error(`Expected 2 graveyard entries, got ${graveyard?.length}`);
       }
@@ -530,15 +590,16 @@ scenario('Badge count', async () => {
   await options.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options.waitForTimeout(300);
 
   const badgeAfterClear = await options.evaluate(async () => {
     try {
       return await browser.action.getBadgeText({});
-    } catch (e) { return { error: e.message }; }
+    } catch (error) { return { error: error.message }; }
   });
+
   if (badgeAfterClear !== '') {
     throw new Error(`Expected empty badge after clear, got "${badgeAfterClear}"`);
   }
@@ -553,26 +614,30 @@ scenario('Restore opens new tab (deterministic)', async () => {
   const entries = [
     makeEntry('restore-det-1', 'Example Site', 'https://example.com'),
   ];
+
   await importGraveyardEntries(options, entries);
   await options.close();
 
   // Open popup, count pages before
   const popup = await openPopup();
   const items = await popup.$$('.graveyard-item');
-  if (items.length === 0) throw new Error('Expected at least 1 graveyard item');
+
+  if (items.length === 0) {throw new Error('Expected at least 1 graveyard item');}
 
   // The popup calls window.close() as soon as the restore message is sent, so
   // nothing may be awaited on `popup` past this click — it is already gone.
   // Waiting on the context is also what makes this deterministic: the assertion
   // is the page event itself, not a page count sampled after a fixed sleep.
-  const newPagePromise = context.waitForEvent('page', { timeout: 10000 });
+  const newPagePromise = context.waitForEvent('page', { timeout: 10_000 });
   await items[0].click();
   const newTab = await newPagePromise;
 
   await newTab.waitForLoadState('domcontentloaded').catch(() => { /* offline is fine, the URL is what matters */ });
+
   if (!newTab.url().includes('example.com')) {
     throw new Error(`Expected restored tab at example.com, got "${newTab.url()}"`);
   }
+
   await newTab.close();
 
   // Cleanup from a fresh extension page — the popup closed itself.
@@ -580,7 +645,7 @@ scenario('Restore opens new tab (deterministic)', async () => {
   await cleanup.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await cleanup.close();
 });
@@ -612,7 +677,8 @@ scenario('Title is left alone when titlePrefix is off', async () => {
     const res = await ageAndSample(sameOriginPage, s => s.dimmed);
     const { last } = res;
 
-    if (!last.dimmed) throw new Error(`Dimming never appeared (extension stages seen: ${JSON.stringify(res.seenStages)})`);
+    if (!last.dimmed) {throw new Error(`Dimming never appeared (extension stages seen: ${JSON.stringify(res.seenStages)})`);}
+
     if (last.title !== 'Fixture Page') {
       throw new Error(`titlePrefix is off, title must be untouched, got "${last.title}"`);
     }
@@ -631,7 +697,8 @@ scenario('Cross-origin favicons dim', async () => {
     const { last } = res;
 
     if (!last.dimmed) {
-      if (!res.aged) throw new Error(`Tab never aged at all (stages: ${JSON.stringify(res.seenStages)})`);
+      if (!res.aged) {throw new Error(`Tab never aged at all (stages: ${JSON.stringify(res.seenStages)})`);}
+
       throw new Error('Favicon served cross-origin without CORS never dimmed');
     }
   } finally {
@@ -649,8 +716,9 @@ scenario('Favicon is left alone when dimming is off', async () => {
     const res = await ageAndSample(sameOriginPage, s => s.title !== 'Fixture Page');
     const { last } = res;
 
-    if (last.title === 'Fixture Page') throw new Error(`Title never changed (stages: ${JSON.stringify(res.seenStages)})`);
-    if (last.dimmed) throw new Error('faviconDimming is off, the icon must be untouched');
+    if (last.title === 'Fixture Page') {throw new Error(`Title never changed (stages: ${JSON.stringify(res.seenStages)})`);}
+
+    if (last.dimmed) {throw new Error('faviconDimming is off, the icon must be untouched');}
   } finally {
     closeTestServers();
     await setSettings(DEFAULT_VISUAL_SETTINGS);
@@ -669,13 +737,16 @@ scenario('Turning a visual off repaints an already-aged tab', async () => {
     await parking.bringToFront();
 
     let dimmed = false;
-    const deadline = Date.now() + 100000;
+    const deadline = Date.now() + 100_000;
+
     while (Date.now() < deadline) {
       await parking.waitForTimeout(5000);
       dimmed = (await readIconState(page)).dimmed;
-      if (dimmed) break;
+
+      if (dimmed) {break;}
     }
-    if (!dimmed) throw new Error('Tab never dimmed — cannot test the toggle-off repaint');
+
+    if (!dimmed) {throw new Error('Tab never dimmed — cannot test the toggle-off repaint');}
 
     // Now disable dimming. The background must push this to the painted tab
     // without waiting for a stage change (which may never come).
@@ -683,6 +754,7 @@ scenario('Turning a visual off repaints an already-aged tab', async () => {
     await parking.waitForTimeout(1500);
 
     const after = await readIconState(page);
+
     if (after.dimmed) {
       throw new Error('Icon stayed dimmed after faviconDimming was turned off — repaint did not reach the tab');
     }
@@ -716,7 +788,8 @@ scenario('Title blink works without the title prefix', async () => {
     // automated run. A moving cursor keeps the session active.
     let maxStage = 0;
     let jiggle = 0;
-    const ageDeadline = Date.now() + 140000;
+    const ageDeadline = Date.now() + 140_000;
+
     while (Date.now() < ageDeadline && maxStage < 3) {
       // Hammer input every second so the OS idle detector (60s) never trips and
       // idle compensation cannot shift the timer back, stalling aging.
@@ -724,27 +797,33 @@ scenario('Title blink works without the title prefix', async () => {
       await parking.mouse.move(80 + jiggle, 80 + jiggle).catch(() => {});
       await parking.keyboard.press('Shift').catch(() => {});
       await parking.waitForTimeout(1000);
+
       const states = await probe.evaluate(async () => {
         try { return await browser.runtime.sendMessage({ type: 'GET_TAB_STATES' }); } catch { return null; }
       });
+
       const stages = states ? Object.values(states).map(s => s.stage) : [];
       maxStage = Math.max(maxStage, ...stages, 0);
     }
-    if (maxStage < 3) throw new Error(`Tab never reached a blinking stage (max stage ${maxStage}) — aging stalled`);
+
+    if (maxStage < 3) {throw new Error(`Tab never reached a blinking stage (max stage ${maxStage}) — aging stalled`);}
 
     // Phase 2 — now at stage >=3, sample the title fast for a pulsed frame.
     // Stage-3 blink is a 2s period at 50% duty, so a few seconds at 200ms will
     // land on the non-clean frame.
     let sawBlink = false;
     const blinkDeadline = Date.now() + 8000;
+
     while (Date.now() < blinkDeadline) {
       await parking.waitForTimeout(200);
       let title = 'Fixture Page';
+
       try { title = await page.evaluate(() => document.title); } catch { break; }
+
       if (title !== 'Fixture Page') { sawBlink = true; break; }
     }
 
-    if (!sawBlink) throw new Error('titleBlink is on with prefix off, but the title never pulsed at stage 3+');
+    if (!sawBlink) {throw new Error('titleBlink is on with prefix off, but the title never pulsed at stage 3+');}
 
     await probe.close();
     await page.close();
@@ -764,6 +843,7 @@ scenario('Custom stage timings round-trip', async () => {
   }
 
   await options.check('#customStages');
+
   if (await options.isHidden('#stage-thresholds-field')) {
     throw new Error('Stage inputs should appear once custom timings are on');
   }
@@ -781,9 +861,11 @@ scenario('Custom stage timings round-trip', async () => {
   const persisted = await Promise.all(
     ['#stage1', '#stage2', '#stage3', '#stage4'].map(sel => options.inputValue(sel)),
   );
+
   if (persisted.join(',') !== '3,5,10,12') {
     throw new Error(`Stage timings did not persist, got ${persisted.join(',')}`);
   }
+
   if (!(await options.isChecked('#customStages'))) {
     throw new Error('Custom stage toggle did not persist');
   }
@@ -795,6 +877,7 @@ scenario('Custom stage timings round-trip', async () => {
   await options.reload();
   await options.waitForTimeout(500);
   const afterBad = await options.inputValue('#stage3');
+
   if (afterBad !== '10') {
     throw new Error(`Descending value should have been rejected, stage3 is now "${afterBad}"`);
   }
@@ -808,8 +891,10 @@ scenario('Custom stage timings round-trip', async () => {
 
 scenario('Unvisited tab is protected until first opened', async () => {
   const probe = await openOptions();
+
   const visited = async () => probe.evaluate(async () =>
     browser.runtime.sendMessage({ type: 'GET_VISITED_TABS' }).catch(() => []));
+
   const states = async () => probe.evaluate(async () =>
     browser.runtime.sendMessage({ type: 'GET_TAB_STATES' }).catch(() => ({})));
 
@@ -832,35 +917,42 @@ scenario('Unvisited tab is protected until first opened', async () => {
     await launcher.waitForTimeout(1500);
     const afterIds = Object.keys(await states()).map(Number);
     const newId = afterIds.find(id => !before.has(id));
-    if (newId === undefined) throw new Error('New background tab was not tracked');
+
+    if (newId === undefined) {throw new Error('New background tab was not tracked');}
 
     // It must be tracked but NOT visited.
-    if ((await visited()).includes(newId)) throw new Error('Background tab wrongly marked visited');
+    if ((await visited()).includes(newId)) {throw new Error('Background tab wrongly marked visited');}
 
     // Age past the 1-minute timeout while parked on the launcher. A visited
     // background tab would have reached a high stage / closed; this one must
     // stay at stage 0 and still exist. Jiggle input to avoid idle stalls.
     let jig = 0;
-    const deadline = Date.now() + 80000;
+    const deadline = Date.now() + 80_000;
+
     while (Date.now() < deadline) {
       jig = (jig + 11) % 60;
       await launcher.mouse.move(70 + jig, 70 + jig).catch(() => {});
       await launcher.waitForTimeout(1500);
       const st = (await states())[newId];
-      if (st && st.stage > 0) throw new Error(`Unvisited tab aged to stage ${st.stage} — protection failed`);
+
+      if (st && st.stage > 0) {throw new Error(`Unvisited tab aged to stage ${st.stage} — protection failed`);}
     }
+
     // Still open and still stage 0.
-    if (bgPage.isClosed()) throw new Error('Unvisited tab was closed despite protection');
-    if ((await states())[newId]?.stage !== 0) throw new Error('Unvisited tab left stage 0');
+    if (bgPage.isClosed()) {throw new Error('Unvisited tab was closed despite protection');}
+
+    if ((await states())[newId]?.stage !== 0) {throw new Error('Unvisited tab left stage 0');}
 
     // Now visit it: bring to front → onActivated → visited → ages.
     await bgPage.bringToFront();
     let becameVisited = false;
+
     for (let i = 0; i < 10 && !becameVisited; i++) {
       await bgPage.waitForTimeout(500);
       becameVisited = (await visited()).includes(newId);
     }
-    if (!becameVisited) throw new Error('Tab did not become visited on activation');
+
+    if (!becameVisited) {throw new Error('Tab did not become visited on activation');}
 
     await bgPage.close().catch(() => {});
     await launcher.close().catch(() => {});
@@ -873,6 +965,7 @@ scenario('Unvisited tab is protected until first opened', async () => {
 scenario('Russian locale', async () => {
   // Launch a separate context with Russian locale
   let ruContext;
+
   try {
     ruContext = await chromium.launchPersistentContext('', {
       headless: false,
@@ -888,8 +981,9 @@ scenario('Russian locale', async () => {
     });
 
     // Get extension ID from service worker
-    const sw = await ruContext.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => null);
+    const sw = await ruContext.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
     let ruExtId = sw?.url().split('/')[2];
+
     if (!ruExtId) {
       for (const w of ruContext.serviceWorkers()) {
         if (w.url().includes('chrome-extension://')) {
@@ -898,7 +992,8 @@ scenario('Russian locale', async () => {
         }
       }
     }
-    if (!ruExtId) throw new Error('Could not get extension ID in Russian locale context');
+
+    if (!ruExtId) {throw new Error('Could not get extension ID in Russian locale context');}
 
     // Open popup
     const popup = await ruContext.newPage();
@@ -907,6 +1002,7 @@ scenario('Russian locale', async () => {
 
     // Check search placeholder contains Russian text
     const placeholder = await popup.getAttribute('#search', 'placeholder');
+
     // Russian "Poisk" = \u041f\u043e\u0438\u0441\u043a
     if (!placeholder || !placeholder.includes('\u041f\u043e\u0438\u0441\u043a')) {
       throw new Error(`Expected Russian search placeholder containing "\u041f\u043e\u0438\u0441\u043a", got "${placeholder}"`);
@@ -914,13 +1010,14 @@ scenario('Russian locale', async () => {
 
     // Check sort option text contains Russian "Recent" = "\u041d\u0435\u0434\u0430\u0432\u043d\u0438\u0435"
     const recentText = await popup.textContent('#sort-mode option[value="recent"]');
+
     if (!recentText || !recentText.includes('\u041d\u0435\u0434\u0430\u0432\u043d\u0438\u0435')) {
       throw new Error(`Expected Russian sort option "\u041d\u0435\u0434\u0430\u0432\u043d\u0438\u0435", got "${recentText}"`);
     }
 
     await popup.close();
   } finally {
-    if (ruContext) await ruContext.close();
+    if (ruContext) {await ruContext.close();}
   }
 });
 
@@ -937,12 +1034,14 @@ scenario('Dark mode CSS', async () => {
 
   // Dark theme sets --bg: #18181b which is rgb(24, 24, 27)
   const match = bgColor.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-  if (!match) throw new Error(`Could not parse background color: "${bgColor}"`);
+
+  if (!match) {throw new Error(`Could not parse background color: "${bgColor}"`);}
 
   const [, rStr, gStr, bStr] = match;
   const r = Number(rStr);
   const g = Number(gStr);
   const b = Number(bStr);
+
   // Dark background should have low RGB values (< 50 for each channel)
   if (r > 50 || g > 50 || b > 50) {
     throw new Error(`Expected dark background (low RGB), got rgb(${r}, ${g}, ${b})`);
@@ -961,40 +1060,43 @@ scenario('Settings bounds enforcement', async () => {
         type: 'SAVE_SETTINGS',
         settings: { timeoutMinutes: -5 },
       });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options.reload();
   await options.waitForTimeout(500);
   const valueLow = await options.inputValue('#timeout');
-  if (valueLow !== '1') throw new Error(`Expected timeout "1" for input -5, got "${valueLow}"`);
+
+  if (valueLow !== '1') {throw new Error(`Expected timeout "1" for input -5, got "${valueLow}"`);}
 
   // Test upper bound via message API: send timeoutMinutes=99999, backend clamps to 43200 (30 days)
   await options.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({
         type: 'SAVE_SETTINGS',
-        settings: { timeoutMinutes: 99999 },
+        settings: { timeoutMinutes: 99_999 },
       });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options.reload();
   await options.waitForTimeout(500);
   const valueHigh = await options.inputValue('#timeout');
-  if (valueHigh !== '43200') throw new Error(`Expected timeout "43200" for input 99999, got "${valueHigh}"`);
+
+  if (valueHigh !== '43200') {throw new Error(`Expected timeout "43200" for input 99999, got "${valueHigh}"`);}
 
   // A month-long timeout must survive intact — the old 1440 cap silently ate it (issue #1)
   await options.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({
         type: 'SAVE_SETTINGS',
-        settings: { timeoutMinutes: 43200 },
+        settings: { timeoutMinutes: 43_200 },
       });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options.reload();
   await options.waitForTimeout(500);
   const valueMonth = await options.inputValue('#timeout');
-  if (valueMonth !== '43200') throw new Error(`Expected timeout "43200" to persist, got "${valueMonth}"`);
+
+  if (valueMonth !== '43200') {throw new Error(`Expected timeout "43200" to persist, got "${valueMonth}"`);}
 
   // The form must show what was actually stored, not what was typed —
   // "Saved" previously confirmed a value the backend had clamped away.
@@ -1002,7 +1104,8 @@ scenario('Settings bounds enforcement', async () => {
   await options.click('#btn-save');
   await options.waitForTimeout(500);
   const valueReflected = await options.inputValue('#timeout');
-  if (valueReflected !== '43200') throw new Error(`Expected form to reflect clamped "43200", got "${valueReflected}"`);
+
+  if (valueReflected !== '43200') {throw new Error(`Expected form to reflect clamped "43200", got "${valueReflected}"`);}
 
   // Restore default
   await options.evaluate(async () => {
@@ -1011,7 +1114,7 @@ scenario('Settings bounds enforcement', async () => {
         type: 'SAVE_SETTINGS',
         settings: { timeoutMinutes: 30 },
       });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await options.close();
 });
@@ -1041,10 +1144,12 @@ scenario('Malformed import rejected', async () => {
   await options.reload();
   await options.waitForTimeout(500);
   const value = await options.inputValue('#timeout');
-  if (value !== '55') throw new Error(`Expected timeout "55" after bad import, got "${value}"`);
+
+  if (value !== '55') {throw new Error(`Expected timeout "55" after bad import, got "${value}"`);}
 
   // Cleanup
   try { unlinkSync(tmpFile); } catch { /* ignore */ }
+
   await options.fill('#timeout', '30');
   await options.click('#btn-save');
   await options.close();
@@ -1062,6 +1167,7 @@ scenario('Whitelist persistence', async () => {
   await options.reload();
   await options.waitForTimeout(500);
   const whitelistValue = await options.inputValue('#whitelist');
+
   if (!whitelistValue.includes('test-domain.example')) {
     throw new Error(`Expected whitelist to contain "test-domain.example", got "${whitelistValue}"`);
   }
@@ -1073,6 +1179,7 @@ scenario('Whitelist persistence', async () => {
   await options.reload();
   await options.waitForTimeout(500);
   const clearedValue = await options.inputValue('#whitelist');
+
   if (clearedValue.trim() !== '') {
     throw new Error(`Expected empty whitelist after clearing, got "${clearedValue}"`);
   }
@@ -1089,11 +1196,13 @@ scenario('Multi-tab graveyard entries have unique IDs', async () => {
     makeEntry('unique-id-bbb', 'Page BBB', 'https://bbb.example.com'),
     makeEntry('unique-id-ccc', 'Page CCC', 'https://ccc.example.com'),
   ];
+
   await importGraveyardEntries(options, entries);
   await options.close();
 
   // Open popup and get all data-entry-id attributes
   const popup = await openPopup();
+
   const entryIds = await popup.$$eval('.graveyard-item', items =>
     items.map(item => item.dataset.entryId)
   );
@@ -1104,6 +1213,7 @@ scenario('Multi-tab graveyard entries have unique IDs', async () => {
 
   // Verify all 3 are distinct
   const uniqueIds = new Set(entryIds);
+
   if (uniqueIds.size !== 3) {
     throw new Error(`Expected 3 unique IDs, got ${uniqueIds.size}: ${JSON.stringify(entryIds)}`);
   }
@@ -1112,7 +1222,7 @@ scenario('Multi-tab graveyard entries have unique IDs', async () => {
   await popup.evaluate(async () => {
     try {
       await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   });
   await popup.close();
 });
@@ -1127,15 +1237,17 @@ async function run() {
   await launchWithExtension();
 
   const results = [];
+
   for (const { name, fn } of scenarios) {
     process.stdout.write(`  ${name}... `);
+
     try {
       await fn();
       console.log('PASS');
       results.push({ name, status: 'pass' });
-    } catch (err) {
-      console.log(`FAIL: ${err.message}`);
-      results.push({ name, status: 'fail', error: err.message });
+    } catch (error) {
+      console.log(`FAIL: ${error.message}`);
+      results.push({ name, status: 'fail', error: error.message });
     }
   }
 
@@ -1155,10 +1267,10 @@ async function run() {
     results.filter(r => r.status === 'fail').forEach(r => console.log(`  - ${r.name}: ${r.error}`));
   }
 
-  return parseFloat(satisfaction);
+  return Number.parseFloat(satisfaction);
 }
 
-run().then(s => process.exit(s >= 95 ? 0 : 1)).catch(err => {
-  console.error('Runner crashed:', err);
+run().then(s => process.exit(s >= 95 ? 0 : 1)).catch(error => {
+  console.error('Runner crashed:', error);
   process.exit(1);
 });

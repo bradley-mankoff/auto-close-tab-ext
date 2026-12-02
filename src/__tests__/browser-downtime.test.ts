@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const store: Record<string, unknown> = {};
+
 // storage.session: present marker == recycle in a live browser; cleared on
 // restart/update. Used by detectRecycle to classify the session.
 const sessionStore: Record<string, unknown> = {};
@@ -30,12 +31,15 @@ vi.mock('webextension-polyfill', () => ({
     storage: {
       local: {
         get: vi.fn(async (keys: any) => {
-          if (keys === null) return clone(store);
+          if (keys === null) {return clone(store);}
+
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
+
           for (const k of keyList) {
-            if (k in store) result[k] = clone(store[k]);
+            if (k in store) {result[k] = clone(store[k]);}
           }
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
@@ -43,15 +47,16 @@ vi.mock('webextension-polyfill', () => ({
             store[k] = clone(v);
           }
         }),
-        remove: vi.fn(async (keys: string | string[]) => {
+        remove: vi.fn(async (keys: string | Array<string>) => {
           const list = typeof keys === 'string' ? [keys] : keys;
-          for (const k of list) delete store[k];
+
+          for (const k of list) {delete store[k];}
         }),
       },
       session: {
         get: vi.fn(async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {})),
         set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) sessionStore[k] = v;
+          for (const [k, v] of Object.entries(items)) {sessionStore[k] = v;}
         }),
       },
     },
@@ -84,6 +89,7 @@ function seedTab(id: number, agoMs: number): number {
   const t = Date.now() - agoMs;
   store['tabTimes'] = { [id]: t };
   store['tabStages'] = { [id]: 0 };
+
   return t;
 }
 
@@ -93,12 +99,15 @@ async function loadTracker(tabId: number) {
   vi.mocked(browser.tabs.query).mockResolvedValue([
     { id: tabId, active: true, pinned: false, url: 'https://example.com' } as any,
   ]);
+
   return tracker;
 }
 
 beforeEach(() => {
-  for (const key of Object.keys(store)) delete store[key];
-  for (const key of Object.keys(sessionStore)) delete sessionStore[key];
+  for (const key of Object.keys(store)) {delete store[key];}
+
+  for (const key of Object.keys(sessionStore)) {delete sessionStore[key];}
+
   idleState = 'active';
   vi.clearAllMocks();
   vi.resetModules();
@@ -350,6 +359,7 @@ describe('session classification', () => {
     // Drive the MONOTONIC clock (performance.now), not wall time — the grace
     // must be immune to Date.now() jumps.
     const perf = vi.spyOn(performance, 'now').mockReturnValue(1000);
+
     try {
       seedTab(1, 5 * MINUTE);
 
@@ -374,6 +384,7 @@ describe('session classification', () => {
 
   it('does NOT classify live within the grace window (protects the launch race)', async () => {
     const perf = vi.spyOn(performance, 'now').mockReturnValue(1000);
+
     try {
       seedTab(1, 5 * MINUTE);
 
@@ -386,7 +397,7 @@ describe('session classification', () => {
 
       await tracker.initTracker();
 
-      perf.mockReturnValue(1000 + 5_000); // within the grace
+      perf.mockReturnValue(1000 + 5000); // within the grace
       await onAlarmFired({ name: 'aging-tabs-check' } as any);
 
       expect(tracker.isSessionLive()).toBe(false);
@@ -399,6 +410,7 @@ describe('session classification', () => {
     // performance.now advances past the grace even though Date.now goes backward.
     const perf = vi.spyOn(performance, 'now').mockReturnValue(1000);
     const dateSpy = vi.spyOn(Date, 'now');
+
     try {
       seedTab(1, 5 * MINUTE);
 

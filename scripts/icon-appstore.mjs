@@ -13,10 +13,9 @@
 
 import { chromium } from 'playwright';
 import { readFile, mkdir } from 'node:fs/promises';
-import { resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const ROOT = resolve(__dirname, '..');
 const SVG_PATH = resolve(ROOT, 'src/icons/icon-1024.svg');
 const OUT_DIR = resolve(ROOT, 'screenshots/store');
@@ -38,7 +37,9 @@ async function main() {
   );
   await page.evaluate(() => {
     const el = document.querySelector('svg');
-    if (!el) return;
+
+    if (!el) {return;}
+
     el.setAttribute('width', '1024');
     el.setAttribute('height', '1024');
   });
@@ -56,7 +57,7 @@ async function main() {
   console.log(`✓ ${OUT_PATH}`);
 }
 
-main().catch((err) => {
-  console.error(err);
+main().catch((error) => {
+  console.error(error);
   process.exit(1);
 });

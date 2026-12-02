@@ -26,7 +26,8 @@ vi.mock('webextension-polyfill', () => ({
 
 describe('startTimer idempotency', () => {
   beforeEach(() => {
-    for (const k of Object.keys(alarms)) delete alarms[k];
+    for (const k of Object.keys(alarms)) {delete alarms[k];}
+
     vi.clearAllMocks();
     vi.resetModules();
   });

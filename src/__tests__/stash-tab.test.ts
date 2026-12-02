@@ -13,7 +13,7 @@ const shared = vi.hoisted(() => ({
     7: { id: 7, url: 'https://example.com/page', title: 'Example Page', favIconUrl: '' },
     9: { id: 9, url: 'about:blank', title: 'New Tab', favIconUrl: '' },
   } as Record<number, Record<string, unknown>>,
-  removed: [] as number[],
+  removed: [] as Array<number>,
   notifications: [] as Array<{ id: string; options: { title: string; message: string } }>,
   createdTabs: [] as Array<{ url: string; active: boolean }>,
   notificationClick: null as null | ((id: string) => Promise<void> | void),
@@ -27,6 +27,7 @@ vi.mock('webextension-polyfill', () => ({
       remove: vi.fn(async (id: number) => { shared.removed.push(id); }),
       create: vi.fn(async (props: { url: string; active: boolean }) => {
         shared.createdTabs.push(props);
+
         return { id: 100, ...props };
       }),
     },
@@ -40,6 +41,7 @@ vi.mock('webextension-polyfill', () => ({
     notifications: {
       create: vi.fn(async (id: string, options: { title: string; message: string }) => {
         shared.notifications.push({ id, options });
+
         return id;
       }),
       clear: vi.fn(async () => {}),
@@ -51,9 +53,11 @@ vi.mock('webextension-polyfill', () => ({
     },
     storage: {
       local: {
-        get: vi.fn(async (key: string | string[] | null) => {
-          if (key === null) return { ...shared.store };
+        get: vi.fn(async (key: string | Array<string> | null) => {
+          if (key === null) {return { ...shared.store };}
+
           const keys = Array.isArray(key) ? key : [key];
+
           return Object.fromEntries(keys.map((k) => [k, shared.store[k]]));
         }),
         set: vi.fn(async (obj: Record<string, unknown>) => { Object.assign(shared.store, obj); }),
@@ -72,7 +76,8 @@ function entries(): Array<Record<string, unknown>> {
 }
 
 beforeEach(() => {
-  for (const k of Object.keys(shared.store)) delete shared.store[k];
+  for (const k of Object.keys(shared.store)) {delete shared.store[k];}
+
   shared.badgeText = '';
   shared.removed = [];
   shared.notifications = [];

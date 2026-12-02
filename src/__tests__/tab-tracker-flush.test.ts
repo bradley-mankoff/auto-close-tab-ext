@@ -17,13 +17,16 @@ vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
-        get: vi.fn(async (keys: string | string[] | Record<string, unknown> | null) => {
-          if (keys === null) return clone(store);
+        get: vi.fn(async (keys: string | Array<string> | Record<string, unknown> | null) => {
+          if (keys === null) {return clone(store);}
+
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
+
           for (const k of keyList) {
-            if (k in store) result[k] = clone(store[k]);
+            if (k in store) {result[k] = clone(store[k]);}
           }
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
@@ -45,7 +48,8 @@ describe('tab-tracker flush on activation', () => {
   beforeEach(() => {
     // Clear store and module cache before each test. This is an in-session SW
     // recycle (not a browser restart), so init preserves the persisted timers.
-    for (const key of Object.keys(store)) delete store[key];
+    for (const key of Object.keys(store)) {delete store[key];}
+
     vi.resetModules();
   });
 

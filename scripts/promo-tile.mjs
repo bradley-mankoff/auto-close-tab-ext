@@ -7,17 +7,17 @@
  */
 
 import { chromium } from 'playwright';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { mkdirSync, readFileSync } from 'fs';
+import { resolve } from 'node:path';
+import { mkdirSync, readFileSync } from 'node:fs';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const OUT = resolve(__dirname, '../screenshots/store/promo');
+
 mkdirSync(OUT, { recursive: true });
 
 const iconSvg = readFileSync(
   resolve(__dirname, '../src/icons/icon-128.svg'),
-  'utf-8'
+  'utf8'
 );
 
 function renderHtml({ width, height, titleSize, subtitleSize, iconSize }) {
@@ -109,6 +109,7 @@ function renderHtml({ width, height, titleSize, subtitleSize, iconSize }) {
 
 async function render(spec, filename) {
   const browser = await chromium.launch();
+
   const context = await browser.newContext({
     viewport: { width: spec.width, height: spec.height },
     // CWS requires the image to be exactly spec.width x spec.height. Playwright
@@ -116,6 +117,7 @@ async function render(spec, filename) {
     deviceScaleFactor: 1,
     colorScheme: 'dark',
   });
+
   const page = await context.newPage();
   await page.setContent(renderHtml(spec), { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(200);
@@ -132,6 +134,7 @@ await render(
   { width: 440, height: 280, titleSize: 44, subtitleSize: 17, iconSize: 104 },
   'promo-440x280.png'
 );
+
 await render(
   { width: 1400, height: 560, titleSize: 110, subtitleSize: 40, iconSize: 260 },
   'promo-1400x560.png'
