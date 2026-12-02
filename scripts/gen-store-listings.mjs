@@ -22,10 +22,10 @@ const ru = JSON.parse(readFileSync(join(LISTING_DIR, 'copy.ru.json'), 'utf8'));
 const platforms = JSON.parse(readFileSync(join(LISTING_DIR, 'platforms.json'), 'utf8'));
 
 // Store limits count characters as users see them, so a complex emoji counts as one.
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function countGraphemes(text) {
-  return [...graphemes.segment(text)].length;
+  return [...graphemeSegmenter.segment(text)].length;
 }
 
 // --- Length validation ---
