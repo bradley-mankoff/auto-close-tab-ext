@@ -16,11 +16,13 @@ vi.mock('../shared/storage', () => ({
     // Simulate storage latency so races are observable
     await new Promise(r => setTimeout(r, 5));
     lockedSet.add(id);
+
     return [...lockedSet];
   }),
   unlockTab: vi.fn(async (id: number) => {
     await new Promise(r => setTimeout(r, 5));
     lockedSet.delete(id);
+
     return [...lockedSet];
   }),
 }));

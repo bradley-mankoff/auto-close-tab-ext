@@ -1,17 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  computeAgingStage,
-  shouldClose,
-  isDomainWhitelisted,
-  extractDomain,
-  isRestrictedUrl,
-  isTabImmune,
-  stripAgingPrefix,
-  capGraveyard,
-  expireGraveyardEntries,
-  shiftTabTimes,
-  type TabProps,
-} from '../shared/pure';
+import { computeAgingStage, shouldClose, isDomainWhitelisted, extractDomain, isRestrictedUrl, isTabImmune, stripAgingPrefix, capGraveyard, expireGraveyardEntries, shiftTabTimes } from '../shared/pure';
+import type { TabProps } from '../shared/pure';
 
 // --- computeAgingStage ---
 
@@ -55,10 +44,12 @@ describe('computeAgingStage', () => {
   });
 
   it('progresses monotonically through stages', () => {
-    const stages: number[] = [];
+    const stages: Array<number> = [];
+
     for (let pct = 0; pct <= 100; pct += 5) {
       stages.push(computeAgingStage(timeout * pct / 100, timeout));
     }
+
     // Each stage should be >= previous
     for (let i = 1; i < stages.length; i++) {
       expect(stages[i]).toBeGreaterThanOrEqual(stages[i - 1]);
@@ -300,11 +291,13 @@ describe('expireGraveyardEntries', () => {
 
   it('removes entries older than maxAgeDays', () => {
     const now = DAY * 10;
+
     const entries = [
       entry(now - DAY * 2),  // 2 days old → keep (within 7 days)
       entry(now - DAY * 8),  // 8 days old → remove
       entry(now - DAY * 30), // 30 days old → remove
     ];
+
     const result = expireGraveyardEntries(entries, 7, now);
     expect(result).toEqual([entries[0]]);
   });
@@ -332,20 +325,20 @@ describe('expireGraveyardEntries', () => {
 describe('shiftTabTimes', () => {
   it('shifts pre-pause tabs forward by the full duration', () => {
     const now = 10_000;
-    const pausedSince = 5_000;
+    const pausedSince = 5000;
     const shiftMs = now - pausedSince;
-    const tabs = { 1: 3_000, 2: 4_500 }; // both activated before pause
+    const tabs = { 1: 3000, 2: 4500 }; // both activated before pause
     shiftTabTimes(tabs, shiftMs, now);
-    expect(tabs).toEqual({ 1: 8_000, 2: 9_500 });
+    expect(tabs).toEqual({ 1: 8000, 2: 9500 });
     // elapsed for tab 1: 10000 - 8000 = 2000 (same as pre-pause: 5000 - 3000 = 2000) ✅
   });
 
   it('clamps tabs activated DURING the pause to `now`', () => {
     const now = 10_000;
-    const pausedSince = 5_000;
+    const pausedSince = 5000;
     const shiftMs = now - pausedSince;
     // Tab 3 was activated mid-pause — naive shift would put it in the future
-    const tabs = { 3: 7_000 };
+    const tabs = { 3: 7000 };
     shiftTabTimes(tabs, shiftMs, now);
     // 7000 + 5000 = 12000 > now → clamped to now (elapsed = 0, "fresh")
     expect(tabs[3]).toBe(10_000);
@@ -353,16 +346,18 @@ describe('shiftTabTimes', () => {
 
   it('handles a mix of pre-pause and mid-pause tabs', () => {
     const now = 10_000;
-    const shiftMs = 5_000;
+    const shiftMs = 5000;
+
     const tabs = {
-      1: 2_000,   // pre-pause
-      2: 6_500,   // mid-pause (6500 + 5000 = 11500 > 10000)
-      3: 4_999,   // edge: just before pause (4999 + 5000 = 9999 < 10000)
+      1: 2000,   // pre-pause
+      2: 6500,   // mid-pause (6500 + 5000 = 11500 > 10000)
+      3: 4999,   // edge: just before pause (4999 + 5000 = 9999 < 10000)
     };
+
     shiftTabTimes(tabs, shiftMs, now);
-    expect(tabs[1]).toBe(7_000);
+    expect(tabs[1]).toBe(7000);
     expect(tabs[2]).toBe(10_000); // clamped
-    expect(tabs[3]).toBe(9_999);
+    expect(tabs[3]).toBe(9999);
   });
 
   it('is a no-op when shiftMs is 0 or negative', () => {

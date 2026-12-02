@@ -15,6 +15,7 @@ const settings = (over: Partial<Settings>): Settings => ({ ...DEFAULT_SETTINGS, 
 // enough total tabs to clear the minTabCount floor.
 const plainTab = (id: number) =>
   ({ id, active: false, pinned: false, audible: false, url: 'https://example.com' }) as any;
+
 const manyTabs = (id: number) => Array.from({ length: 10 }, (_, i) => plainTab(i + 1)).map(t => t.id === id ? plainTab(id) : t);
 
 describe('protect-unvisited immunity gate', () => {

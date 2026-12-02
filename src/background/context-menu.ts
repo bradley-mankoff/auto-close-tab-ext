@@ -12,13 +12,14 @@ function serializePerTab<T>(tabId: number, op: () => Promise<T>): Promise<T> {
   const prev = lockOps.get(tabId) ?? Promise.resolve();
   const next = prev.then(op, op);
   lockOps.set(tabId, next.catch(() => {}));
+
   return next;
 }
 
 // Register listeners synchronously — must happen at module load for MV3 wake-ups.
 export function setupContextMenuListeners(): void {
   try {
-    if (!browser.contextMenus) return;
+    if (!browser.contextMenus) {return;}
 
     // Firefox: onShown fires right before the menu renders — show lock state.
     // Chrome: onShown is unavailable and there's no reliable way to show
@@ -27,7 +28,8 @@ export function setupContextMenuListeners(): void {
     try {
       if (browser.contextMenus.onShown) {
         browser.contextMenus.onShown.addListener(async (info, tab) => {
-          if (!tab?.id) return;
+          if (!tab?.id) {return;}
+
           try {
             const locked = await isTabLocked(tab.id);
             await browser.contextMenus.update(MENU_ID, {
@@ -44,7 +46,8 @@ export function setupContextMenuListeners(): void {
     }
 
     browser.contextMenus.onClicked.addListener(async (info, tab) => {
-      if (info.menuItemId !== MENU_ID || !tab?.id) return;
+      if (info.menuItemId !== MENU_ID || !tab?.id) {return;}
+
       await toggleLockForTab(tab.id);
     });
   } catch {
@@ -55,7 +58,8 @@ export function setupContextMenuListeners(): void {
 // Called only once on install/update to avoid "duplicate ID" errors on wake-up.
 export function createContextMenuItems(): void {
   try {
-    if (!browser.contextMenus) return;
+    if (!browser.contextMenus) {return;}
+
     browser.contextMenus.removeAll().then(() => {
       // Neutral toggle wording for Chrome (no onShown to show per-tab state).
       // Firefox overrides dynamically via onShown before rendering the menu.
@@ -73,11 +77,15 @@ export function createContextMenuItems(): void {
 export async function toggleLockForTab(tabId: number): Promise<boolean> {
   return serializePerTab(tabId, async () => {
     const locked = await isTabLocked(tabId);
+
     if (locked) {
       await unlockTab(tabId);
+
       return false;
     }
+
     await lockTab(tabId);
+
     return true;
   });
 }

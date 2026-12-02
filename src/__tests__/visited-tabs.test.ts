@@ -13,18 +13,22 @@ vi.mock('webextension-polyfill', () => ({
     storage: {
       local: {
         get: vi.fn(async (keys: any) => {
-          if (keys === null) return clone(store);
+          if (keys === null) {return clone(store);}
+
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
-          for (const k of keyList) if (k in store) result[k] = clone(store[k]);
+
+          for (const k of keyList) {if (k in store) {result[k] = clone(store[k]);}}
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) store[k] = clone(v);
+          for (const [k, v] of Object.entries(items)) {store[k] = clone(v);}
         }),
-        remove: vi.fn(async (keys: string | string[]) => {
+        remove: vi.fn(async (keys: string | Array<string>) => {
           const list = typeof keys === 'string' ? [keys] : keys;
-          for (const k of list) delete store[k];
+
+          for (const k of list) {delete store[k];}
         }),
       },
       session: {
@@ -47,20 +51,23 @@ vi.mock('webextension-polyfill', () => ({
 let activatedHandler: ((info: { tabId: number }) => any) | null = null;
 
 function setSettings(over: Record<string, unknown>) {
-  store['settings'] = { ...(store['settings'] as object || {}), ...over };
+  store['settings'] = { ...(store['settings'] || {}), ...over };
 }
 
 beforeEach(() => {
-  for (const k of Object.keys(store)) delete store[k];
+  for (const k of Object.keys(store)) {delete store[k];}
+
   vi.clearAllMocks();
   vi.resetModules();
 });
+
 afterEach(() => vi.restoreAllMocks());
 
-async function load(openTabs: any[]) {
+async function load(openTabs: Array<any>) {
   const tracker = await import('../background/tab-tracker');
   const browser = (await import('webextension-polyfill')).default;
   vi.mocked(browser.tabs.query).mockResolvedValue(openTabs as any);
+
   return tracker;
 }
 
@@ -81,10 +88,12 @@ describe('visited-tabs lifecycle', () => {
     // No visitedTabs key (e.g. an update from a version before the feature).
     // Existing open tabs must be treated as visited, not retroactively protected.
     store['tabTimes'] = { 1: Date.now(), 2: Date.now() };
+
     const tracker = await load([
       { id: 1, active: false, url: 'https://a.com' },
       { id: 2, active: false, url: 'https://b.com' },
     ]);
+
     await tracker.initTracker();
 
     expect(new Set(tracker.getVisitedTabIds())).toEqual(new Set([1, 2]));
@@ -130,6 +139,7 @@ describe('visited-tabs lifecycle', () => {
       { id: 1, active: false, url: 'https://a.com' },
       { id: 5, active: true, url: 'https://b.com' },
     ]);
+
     await tracker.initTracker();
     tracker.setupTabListeners();
 
@@ -138,9 +148,11 @@ describe('visited-tabs lifecycle', () => {
     const browser = (await import('webextension-polyfill')).default;
     const realSet = browser.storage.local.set;
     (browser.storage.local.set as any) = vi.fn(async (items: Record<string, unknown>) => {
-      if ('tabTimes' in items) throw new Error('timer write failed');
+      if ('tabTimes' in items) {throw new Error('timer write failed');}
+
       return (realSet as any)(items);
     });
+
     try {
       // Switch from tab 1 (prev) to unvisited tab 5.
       await activatedHandler!({ tabId: 1 });
@@ -158,9 +170,11 @@ describe('visited-tabs lifecycle', () => {
     const browser = (await import('webextension-polyfill')).default;
     const realGet = browser.storage.local.get;
     (browser.storage.local.get as any) = vi.fn(async (keys: any) => {
-      if (keys === 'visitedTabs') throw new Error('read failed');
+      if (keys === 'visitedTabs') {throw new Error('read failed');}
+
       return (realGet as any)(keys);
     });
+
     try {
       const tracker = await import('../background/tab-tracker');
       vi.mocked(browser.tabs.query).mockResolvedValue([
@@ -205,10 +219,12 @@ describe('visited-tabs lifecycle', () => {
   it('reset seeds all open tabs as visited when reprotectRestoredTabs is off', async () => {
     store['tabTimes'] = { 1: Date.now(), 2: Date.now() };
     setSettings({ reprotectRestoredTabs: false });
+
     const tracker = await load([
       { id: 1, active: false, url: 'https://a.com' },
       { id: 2, active: false, url: 'https://b.com' },
     ]);
+
     await tracker.resetTimersForNewSession(/* freshInstall */ false);
 
     expect(new Set(tracker.getVisitedTabIds())).toEqual(new Set([1, 2]));
@@ -218,10 +234,12 @@ describe('visited-tabs lifecycle', () => {
     store['tabTimes'] = { 1: Date.now(), 2: Date.now() };
     store['visitedTabs'] = [1, 2];
     setSettings({ reprotectRestoredTabs: true });
+
     const tracker = await load([
       { id: 1, active: false, url: 'https://a.com' },
       { id: 2, active: false, url: 'https://b.com' },
     ]);
+
     await tracker.resetTimersForNewSession(/* freshInstall */ false);
 
     expect(tracker.getVisitedTabIds()).toEqual([]);

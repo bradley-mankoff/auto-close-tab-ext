@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Capture the registered onMessage listener so we can invoke it directly.
 let listener: ((msg: unknown, sender: any) => Promise<any> | undefined) | null = null;
-const sentToTab: any[] = [];
+const sentToTab: Array<any> = [];
 
 vi.mock('webextension-polyfill', () => ({
   default: {
@@ -34,9 +34,11 @@ vi.mock('../shared/storage', () => ({
   getLockedTabs: vi.fn(), lockTab: vi.fn(), unlockTab: vi.fn(),
   exportAllData: vi.fn(), importData: vi.fn(),
 }));
+
 vi.mock('../background/graveyard', () => ({
   restoreTab: vi.fn(), removeEntry: vi.fn(), clearAll: vi.fn(), syncBadge: vi.fn(),
 }));
+
 vi.mock('../background/tab-tracker', () => ({
   getAllTrackedTabIds: vi.fn(() => []), getLastAccessed: vi.fn(),
   getStage: vi.fn(), ensureReady: vi.fn(async () => {}), isPaused: vi.fn(),
@@ -46,6 +48,7 @@ vi.mock('../background/tab-tracker', () => ({
 /** Build a Response-like object with a streamed body of `size` bytes. */
 function streamingResponse(url: string, size: number, contentLength: string | null, contentType = 'image/png') {
   let sent = 0;
+
   return {
     ok: true,
     url,
@@ -59,9 +62,11 @@ function streamingResponse(url: string, size: number, contentLength: string | nu
       getReader() {
         return {
           read: async () => {
-            if (sent >= size) return { done: true, value: undefined };
+            if (sent >= size) {return { done: true, value: undefined };}
+
             const chunk = Math.min(64 * 1024, size - sent);
             sent += chunk;
+
             return { done: false, value: new Uint8Array(chunk) };
           },
           cancel: async () => {},
@@ -92,15 +97,17 @@ describe('favicon fetch security', () => {
     // redirect:'error' means fetch never issues the redirected request, so a
     // bounce toward an internal endpoint is never sent in the first place.
     const spy = vi.fn(async (_url: string, init: any) => {
-      if (init?.redirect === 'error') throw new TypeError('redirect');
+      if (init?.redirect === 'error') {throw new TypeError('redirect');}
+
       return streamingResponse('http://192.168.1.1/camera.jpg', 1000, '1000');
     });
+
     globalThis.fetch = spy as any;
 
     const res = await callFetch('https://cdn.example.com/redirector');
     expect(res).toEqual({ ok: false });
     expect(sentToTab).toHaveLength(0);
-    expect((spy.mock.calls[0] as any[])[1].redirect).toBe('error');
+    expect((spy.mock.calls[0] as Array<any>)[1].redirect).toBe('error');
   });
 
   it('rejects IPv6 loopback and unique-local hosts', async () => {
@@ -112,6 +119,7 @@ describe('favicon fetch security', () => {
       const res = await callFetch(url);
       expect(res).toEqual({ ok: false });
     }
+
     expect(sentToTab).toHaveLength(0);
   });
 
@@ -124,6 +132,7 @@ describe('favicon fetch security', () => {
       const res = await callFetch(url);
       expect(res).toEqual({ ok: false });
     }
+
     expect(sentToTab).toHaveLength(0);
   });
 
@@ -132,6 +141,7 @@ describe('favicon fetch security', () => {
     let signal: AbortSignal | undefined;
     globalThis.fetch = vi.fn(async (_url: string, init: any) => {
       signal = init?.signal;
+
       return {
         ok: true,
         url: 'https://cdn.example.com/slow.png',
@@ -149,7 +159,7 @@ describe('favicon fetch security', () => {
     }) as any;
 
     const p = callFetch('https://cdn.example.com/slow.png');
-    await vi.advanceTimersByTimeAsync(15000); // past the request deadline
+    await vi.advanceTimersByTimeAsync(15_000); // past the request deadline
     const res = await p;
     expect(res).toEqual({ ok: false });
     expect(signal).toBeInstanceOf(AbortSignal);
@@ -161,7 +171,10 @@ describe('favicon fetch security', () => {
     globalThis.fetch = vi.fn(async () => {
       const r = streamingResponse('https://cdn.example.com/huge.png', 5 * 1024 * 1024, null);
       const origReader = r.body.getReader;
-      r.body.getReader = () => { const rd = origReader(); rd.cancel = cancel; return rd; };
+      r.body.getReader = () => { const rd = origReader(); rd.cancel = cancel;
+
+ return rd; };
+
       return r;
     }) as any;
 
@@ -187,7 +200,7 @@ describe('favicon fetch security', () => {
 
     await callFetch('https://cdn.example.com/i.png');
 
-    const init = (spy.mock.calls[0] as any[])?.[1] as RequestInit | undefined;
+    const init = (spy.mock.calls[0] as Array<any>)?.[1] as RequestInit | undefined;
     expect(init?.credentials).toBe('omit');
   });
 

@@ -79,7 +79,7 @@ describe('normalizeStageThresholds', () => {
     expect(normalizeStageThresholds([0, 5, 10, 15])).toBeNull();
     expect(normalizeStageThresholds([-1, 5, 10, 15])).toBeNull();
     expect(normalizeStageThresholds([3, 5, Infinity, 15])).toBeNull();
-    expect(normalizeStageThresholds([3, 5, NaN, 15])).toBeNull();
+    expect(normalizeStageThresholds([3, 5, Number.NaN, 15])).toBeNull();
   });
 
   it('rejects anything that is not a numeric array', () => {

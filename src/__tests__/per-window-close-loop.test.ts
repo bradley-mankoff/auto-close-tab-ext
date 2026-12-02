@@ -10,33 +10,37 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const store: Record<string, unknown> = {};
 const sessionStore: Record<string, unknown> = {};
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
-let removed: number[] = [];
+let removed: Array<number> = [];
 
 vi.mock('webextension-polyfill', () => ({
   default: {
     storage: {
       local: {
         get: vi.fn(async (keys: any) => {
-          if (keys === null) return clone(store);
+          if (keys === null) {return clone(store);}
+
           const keyList = typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
           const result: Record<string, unknown> = {};
+
           for (const k of keyList) {
-            if (k in store) result[k] = clone(store[k]);
+            if (k in store) {result[k] = clone(store[k]);}
           }
+
           return result;
         }),
         set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) store[k] = clone(v);
+          for (const [k, v] of Object.entries(items)) {store[k] = clone(v);}
         }),
-        remove: vi.fn(async (keys: string | string[]) => {
+        remove: vi.fn(async (keys: string | Array<string>) => {
           const list = typeof keys === 'string' ? [keys] : keys;
-          for (const k of list) delete store[k];
+
+          for (const k of list) {delete store[k];}
         }),
       },
       session: {
         get: vi.fn(async (key: string) => (key in sessionStore ? { [key]: sessionStore[key] } : {})),
         set: vi.fn(async (items: Record<string, unknown>) => {
-          for (const [k, v] of Object.entries(items)) sessionStore[k] = v;
+          for (const [k, v] of Object.entries(items)) {sessionStore[k] = v;}
         }),
       },
     },
@@ -76,7 +80,7 @@ interface FakeTab {
 }
 
 /** `count` plain tabs in one window; the first is that window's front tab. */
-function windowTabs(windowId: number, count: number): FakeTab[] {
+function windowTabs(windowId: number, count: number): Array<FakeTab> {
   return Array.from({ length: count }, (_, i) => ({
     id: windowId * 100 + i + 1,
     windowId,
@@ -91,7 +95,7 @@ function windowTabs(windowId: number, count: number): FakeTab[] {
  * Seed the browser and the tracked state.
  * `settings` is merged over defaults by the storage layer.
  */
-async function seedBrowser(tabs: FakeTab[], settings: Record<string, unknown>) {
+async function seedBrowser(tabs: Array<FakeTab>, settings: Record<string, unknown>) {
   store['settings'] = settings;
   store['tabTimes'] = Object.fromEntries(tabs.map(t => [t.id, Date.now() - IDLE]));
   store['tabStages'] = Object.fromEntries(tabs.map(t => [t.id, 0]));
@@ -103,21 +107,23 @@ async function seedBrowser(tabs: FakeTab[], settings: Record<string, unknown>) {
 }
 
 /** One aging alarm pass: the close loop. */
-async function runCloseLoop(tabs: FakeTab[], settings: Record<string, unknown>) {
+async function runCloseLoop(tabs: Array<FakeTab>, settings: Record<string, unknown>) {
   await seedBrowser(tabs, settings);
   const { onAlarmFired } = await import('../background/timer-manager');
   await onAlarmFired({ name: 'aging-tabs-check' } as any);
 }
 
 beforeEach(() => {
-  for (const key of Object.keys(store)) delete store[key];
-  for (const key of Object.keys(sessionStore)) delete sessionStore[key];
+  for (const key of Object.keys(store)) {delete store[key];}
+
+  for (const key of Object.keys(sessionStore)) {delete sessionStore[key];}
+
   removed = [];
   vi.clearAllMocks();
   vi.resetModules();
   // showCloseNotification arms an 8s timer to clear its notification; the test
   // must not wait on it.
-  vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0 as any);
+  vi.spyOn(globalThis, 'setTimeout').mockReturnValue(0);
 });
 
 afterEach(() => {

@@ -17,8 +17,10 @@ let generation = 0;
 // origin-clean flag, so a cross-origin draw that tainted it does not poison the
 // next (clean, background-fetched) draw.
 let canvas: HTMLCanvasElement | null = null;
+
 function drawGrayscale(img: HTMLImageElement, percentage: number): string {
-  if (!canvas) canvas = document.createElement('canvas');
+  if (!canvas) {canvas = document.createElement('canvas');}
+
   canvas.width = 32; // also clears any prior taint
   canvas.height = 32;
   const ctx = canvas.getContext('2d')!;
@@ -28,6 +30,7 @@ function drawGrayscale(img: HTMLImageElement, percentage: number): string {
   ctx.drawImage(img, 0, 0, 32, 32);
   ctx.filter = 'none';
   ctx.globalAlpha = 1;
+
   return canvas.toDataURL('image/png');
 }
 
@@ -35,22 +38,26 @@ function getCurrentFaviconUrl(): string {
   const link = document.querySelector<HTMLLinkElement>(
     'link[rel="icon"], link[rel="shortcut icon"]'
   );
+
   return link?.href || `${location.origin}/favicon.ico`;
 }
 
 function setFavicon(dataUrl: string): void {
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+
   if (!link) {
     link = document.createElement('link');
     link.rel = 'icon';
-    document.head.appendChild(link);
+    document.head.append(link);
   }
+
   link.href = dataUrl;
 }
 
 export function handleFaviconAging(stage: AgingStage, _timeRemainingMs: number): void {
   if (stage === 0) {
     resetFavicon();
+
     return;
   }
 
@@ -58,13 +65,15 @@ export function handleFaviconAging(stage: AgingStage, _timeRemainingMs: number):
   // Never adopt one of our own dimmed data: URLs as the "original" — doing so
   // would make resetFavicon restore a gray icon permanently.
   const currentIsOurs = currentUrl === lastAppliedDataUrl || currentUrl.startsWith('data:');
+
   if (originalFaviconUrl === null) {
     originalFaviconUrl = currentIsOurs ? null : currentUrl;
   } else if (!currentIsOurs && currentUrl !== originalFaviconUrl) {
     // Page changed its own favicon (badge, dynamic icon) — re-capture.
     originalFaviconUrl = currentUrl;
   }
-  if (originalFaviconUrl === null) return;
+
+  if (originalFaviconUrl === null) {return;}
 
   const percentage = STAGE_GRAYSCALE[stage];
   const gen = ++generation;
@@ -78,7 +87,8 @@ export function handleFaviconAging(stage: AgingStage, _timeRemainingMs: number):
   // (which has host permissions) takes over.
 
   img.onload = () => {
-    if (gen !== generation) return; // superseded by a newer stage or a reset
+    if (gen !== generation) {return;} // superseded by a newer stage or a reset
+
     try {
       const dataUrl = drawGrayscale(img, percentage);
       lastAppliedDataUrl = dataUrl;
@@ -89,7 +99,8 @@ export function handleFaviconAging(stage: AgingStage, _timeRemainingMs: number):
   };
 
   img.onerror = () => {
-    if (gen !== generation) return;
+    if (gen !== generation) {return;}
+
     requestFaviconViaBackground(sourceUrl, percentage, gen);
   };
 
@@ -101,6 +112,7 @@ export function resetFavicon(): void {
   // Forget which URLs were unfetchable so a transient failure (a one-off 503,
   // a network blip) does not permanently suppress dimming for this page.
   faviconUnfetchable.clear();
+
   if (originalFaviconUrl !== null) {
     setFavicon(originalFaviconUrl);
     originalFaviconUrl = null;
@@ -112,9 +124,11 @@ export function resetFavicon(): void {
 // aging through four stages does not re-download the same icon four times.
 // Grayscale is reapplied locally from the cached raw bytes on each stage.
 const rawFaviconCache = new Map<string, string>();
+
 // A page rarely uses more than a couple of favicon origins; cap so a page that
 // churns favicon URLs cannot retain unbounded ~1 MB entries.
 const RAW_FAVICON_CACHE_MAX = 8;
+
 function cacheRawFavicon(url: string, dataUrl: string): void {
   // Updating an existing key must not evict a different entry — delete then set
   // refreshes its recency without changing the count. Only a genuinely new key
@@ -123,19 +137,25 @@ function cacheRawFavicon(url: string, dataUrl: string): void {
     rawFaviconCache.delete(url);
   } else if (rawFaviconCache.size >= RAW_FAVICON_CACHE_MAX) {
     const oldest = rawFaviconCache.keys().next().value; // Map preserves order
-    if (oldest !== undefined) rawFaviconCache.delete(oldest);
+
+    if (oldest !== undefined) {rawFaviconCache.delete(oldest);}
   }
+
   rawFaviconCache.set(url, dataUrl);
 }
+
 /** Read a cached favicon and refresh its recency (move to newest). */
 function getCachedRawFavicon(url: string): string | undefined {
   const hit = rawFaviconCache.get(url);
+
   if (hit !== undefined) {
     rawFaviconCache.delete(url);
     rawFaviconCache.set(url, hit);
   }
+
   return hit;
 }
+
 // Source URLs the background could not fetch (dead /favicon.ico guesses, blocked
 // hosts) — remembered so every stage change does not retry a doomed request.
 // Cleared on reset so a transient failure is not remembered forever.
@@ -145,7 +165,8 @@ const faviconUnfetchable = new Set<string>();
 function drawFromRaw(rawDataUrl: string, percentage: number, gen: number): void {
   const img = new Image();
   img.onload = () => {
-    if (gen !== generation) return;
+    if (gen !== generation) {return;}
+
     try {
       // A data: URL is same-origin, so the canvas stays clean here.
       const dataUrl = drawGrayscale(img, percentage);
@@ -155,6 +176,7 @@ function drawFromRaw(rawDataUrl: string, percentage: number, gen: number): void 
       // Nothing further to try — leave the icon as the page set it.
     }
   };
+
   img.src = rawDataUrl;
 }
 
@@ -165,9 +187,13 @@ async function requestFaviconViaBackground(
   percentage: number,
   gen: number,
 ): Promise<void> {
-  if (faviconUnfetchable.has(url)) return; // known dead — don't retry
+  if (faviconUnfetchable.has(url)) {return;} // known dead — don't retry
+
   const cached = getCachedRawFavicon(url);
-  if (cached) { drawFromRaw(cached, percentage, gen); return; }
+
+  if (cached) { drawFromRaw(cached, percentage, gen);
+
+ return; }
 
   try {
     const requestId = `${gen}-${url}`;
@@ -177,12 +203,15 @@ async function requestFaviconViaBackground(
         browser.runtime.onMessage.removeListener(handler);
         clearTimeout(timeoutId);
         cacheRawFavicon(url, message.dataUrl);
-        if (gen !== generation) return; // reset/restaged while we waited
+
+        if (gen !== generation) {return;} // reset/restaged while we waited
+
         drawFromRaw(message.dataUrl, percentage, gen);
       }
     };
 
     browser.runtime.onMessage.addListener(handler);
+
     const timeoutId = setTimeout(() => {
       browser.runtime.onMessage.removeListener(handler);
     }, 5000);
@@ -192,6 +221,7 @@ async function requestFaviconViaBackground(
       url,
       requestId,
     }) as { ok?: boolean } | undefined;
+
     if (res && !res.ok) {
       clearTimeout(timeoutId);
       browser.runtime.onMessage.removeListener(handler);

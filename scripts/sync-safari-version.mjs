@@ -6,11 +6,10 @@
  *      node scripts/sync-safari-version.mjs 1.2.0   # explicit override
  */
 
-import { readFileSync, writeFileSync } from 'fs';
-import { resolve, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const ROOT = resolve(__dirname, '..');
 
 const pbxPath = resolve(ROOT, 'safari-ext/Aging tabs/Aging tabs.xcodeproj/project.pbxproj');
@@ -22,12 +21,17 @@ const buildNumber = version.split('.').reduce((a, n) => a * 1000 + Number(n), 0)
 let pbx = readFileSync(pbxPath, 'utf8');
 
 const mvBefore = (pbx.match(/MARKETING_VERSION = .+?;/g) || []).length;
-pbx = pbx.replace(/MARKETING_VERSION = .+?;/g, `MARKETING_VERSION = ${version};`);
+
+pbx = pbx.replaceAll(/MARKETING_VERSION = .+?;/g, `MARKETING_VERSION = ${version};`);
 
 const cpvBefore = (pbx.match(/CURRENT_PROJECT_VERSION = .+?;/g) || []).length;
-pbx = pbx.replace(/CURRENT_PROJECT_VERSION = .+?;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`);
+
+pbx = pbx.replaceAll(/CURRENT_PROJECT_VERSION = .+?;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`);
 
 writeFileSync(pbxPath, pbx, 'utf8');
+
 console.log(`Safari project synced: v${version} (build ${buildNumber})`);
+
 console.log(`  Updated ${mvBefore} MARKETING_VERSION entries`);
+
 console.log(`  Updated ${cpvBefore} CURRENT_PROJECT_VERSION entries`);

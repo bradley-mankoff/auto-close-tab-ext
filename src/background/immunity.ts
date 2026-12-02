@@ -31,6 +31,7 @@ export interface TabFloor {
 // The shared floor group: every window together when the setting is off, and
 // the fallback for a tab the browser reports without a window id.
 const ALL_WINDOWS = 'all';
+
 type FloorGroup = number | typeof ALL_WINDOWS;
 
 /**
@@ -45,21 +46,24 @@ function floorGroupOf(tab: Pick<browser.Tabs.Tab, 'windowId'>, settings: Setting
     : ALL_WINDOWS;
 }
 
-const EMPTY_TAB_URLS = ['about:blank', 'about:newtab', 'chrome://newtab/'];
+const EMPTY_TAB_URLS = new Set(['about:blank', 'about:newtab', 'chrome://newtab/']);
 
 export function buildImmunityContext(
   settings: Settings,
-  tabs: browser.Tabs.Tab[],
-  lockedTabIds: number[] = [],
-  visitedTabIds: number[] = []
+  tabs: Array<browser.Tabs.Tab>,
+  lockedTabIds: Array<number> = [],
+  visitedTabIds: Array<number> = []
 ): ImmunityContext {
   const activeTabIds = new Set<number>();
   const counts = new Map<FloorGroup, number>();
+
   for (const tab of tabs) {
-    if (tab.active && tab.id !== undefined) activeTabIds.add(tab.id);
+    if (tab.active && tab.id !== undefined) {activeTabIds.add(tab.id);}
+
     const group = floorGroupOf(tab, settings);
     counts.set(group, (counts.get(group) ?? 0) + 1);
   }
+
   const floor: TabFloor = {
     countFor: tab => counts.get(floorGroupOf(tab, settings)) ?? 0,
     noteClosed: tab => {
@@ -67,6 +71,7 @@ export function buildImmunityContext(
       counts.set(group, (counts.get(group) ?? 0) - 1);
     },
   };
+
   return {
     settings,
     activeTabIds,
@@ -80,10 +85,13 @@ export function isImmune(
   tab: browser.Tabs.Tab,
   ctx: ImmunityContext
 ): boolean {
-  if (tab.id !== undefined && ctx.activeTabIds.has(tab.id)) return true;
-  if (tab.pinned) return true;
-  if (tab.audible) return true;
-  if (tab.id !== undefined && ctx.lockedTabIds.has(tab.id)) return true;
+  if (tab.id !== undefined && ctx.activeTabIds.has(tab.id)) {return true;}
+
+  if (tab.pinned) {return true;}
+
+  if (tab.audible) {return true;}
+
+  if (tab.id !== undefined && ctx.lockedTabIds.has(tab.id)) {return true;}
 
   // Protect a tab that has never been focused this session (opt-in): its aging
   // clock should start when you first look at it, not when it was opened.
@@ -91,7 +99,7 @@ export function isImmune(
     return true;
   }
 
-  if (ctx.floor.countFor(tab) <= ctx.settings.minTabCount) return true;
+  if (ctx.floor.countFor(tab) <= ctx.settings.minTabCount) {return true;}
 
   // Tab groups protection (FF 138+ / Chrome)
   if (ctx.settings.protectGroupedTabs && (tab as any).groupId !== undefined && (tab as any).groupId !== -1) {
@@ -100,16 +108,17 @@ export function isImmune(
 
   if (tab.url && ctx.settings.whitelistedDomains.length > 0) {
     const hostname = extractDomain(tab.url);
+
     if (hostname && isDomainWhitelisted(hostname, ctx.settings.whitelistedDomains)) {
       return true;
     }
   }
 
-  if (tab.url && EMPTY_TAB_URLS.includes(tab.url)) {
+  if (tab.url && EMPTY_TAB_URLS.has(tab.url)) {
     return !ctx.settings.closeEmptyTabs;
   }
 
-  if (isRestrictedUrl(tab.url)) return true;
+  if (isRestrictedUrl(tab.url)) {return true;}
 
   return false;
 }

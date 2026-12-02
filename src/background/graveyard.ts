@@ -21,6 +21,7 @@ async function buryTab(
   // Prefer the cached clean title (captured before stage-4 blink replaced it).
   // Fall back to stripping the aging prefix from the current tab title.
   let title = cachedCleanTitle || stripAgingPrefix(tab.title || 'Untitled');
+
   if (title === BLINK_CLOSING_TEXT) {
     title = domain || 'Untitled';
   }
@@ -36,6 +37,7 @@ async function buryTab(
 
   const graveyard = await addToGraveyard(entry, maxSize);
   await updateBadge(graveyard.length);
+
   return entry;
 }
 
@@ -49,18 +51,22 @@ export async function closeTabIntoGraveyard(
   maxSize: number,
   cachedCleanTitle?: string,
 ): Promise<GraveyardEntry> {
-  if (tab.id === undefined) throw new Error('Tab has no id');
+  if (tab.id === undefined) {throw new Error('Tab has no id');}
+
   const entry = await buryTab(tab, maxSize, cachedCleanTitle);
   await browser.tabs.remove(tab.id);
   showCloseNotification(entry);
+
   return entry;
 }
 
 export async function restoreTab(url: string): Promise<void> {
   const parsed = new URL(url);
+
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Invalid protocol');
   }
+
   await browser.tabs.create({ url, active: true });
 }
 
@@ -68,16 +74,22 @@ export async function restoreTab(url: string): Promise<void> {
 export async function stashTab(tabId: number): Promise<{ ok: boolean; error?: string }> {
   await ensureReady();
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  if (!tab?.url) return { ok: false, error: 'No such tab' };
-  const parsed = (() => { try { return new URL(tab.url!); } catch { return null; } })();
+
+  if (!tab?.url) {return { ok: false, error: 'No such tab' };}
+
+  const parsed = (() => { try { return new URL(tab.url); } catch { return null; } })();
+
   if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
     return { ok: false, error: 'Only http(s) tabs can be stashed' };
   }
+
   if ((await getGraveyard()).some((e) => e.url === tab.url)) {
     return { ok: false, error: 'Already stashed' };
   }
+
   const settings = await getSettings();
   await closeTabIntoGraveyard(tab, settings.graveyardMaxSize);
+
   return { ok: true };
 }
 
@@ -91,10 +103,11 @@ export async function clearAll(): Promise<void> {
   await updateBadge(0);
 }
 
-export async function removeEntriesByUrls(urls: string[]): Promise<void> {
+export async function removeEntriesByUrls(urls: Array<string>): Promise<void> {
   const urlSet = new Set(urls);
   const graveyard = await getGraveyard();
   const filtered = graveyard.filter(e => !urlSet.has(e.url));
+
   if (filtered.length < graveyard.length) {
     await setGraveyard(filtered);
     await syncBadge();
@@ -102,9 +115,11 @@ export async function removeEntriesByUrls(urls: string[]): Promise<void> {
 }
 
 export async function pruneExpiredEntries(maxAgeDays: number): Promise<void> {
-  if (maxAgeDays <= 0) return;
+  if (maxAgeDays <= 0) {return;}
+
   const graveyard = await getGraveyard();
   const pruned = expireGraveyardEntries(graveyard, maxAgeDays, Date.now());
+
   if (pruned.length < graveyard.length) {
     await setGraveyard(pruned);
     await syncBadge();
@@ -133,8 +148,8 @@ function showCloseNotification(entry: GraveyardEntry): void {
     iconUrl: browser.runtime.getURL('icons/icon-128.png'),
     title: msg('notifTabClosed'),
     message: entry.domain ? `${entry.title} (${entry.domain})` : entry.title,
-  }).catch((err: unknown) => {
-    console.warn('[Aging Tabs] Notification failed:', err);
+  }).catch((error: unknown) => {
+    console.warn('[Aging Tabs] Notification failed:', error);
   });
 
   // Chrome clamps alarm delays to a 30s minimum in release builds, so 0.5 is the
@@ -150,17 +165,21 @@ function showCloseNotification(entry: GraveyardEntry): void {
 
 export function setupNotificationListener(): void {
   try {
-    if (!browser.notifications?.onClicked) return;
+    if (!browser.notifications?.onClicked) {return;}
+
     browser.notifications.onClicked.addListener(async (notifId: string) => {
-      if (!notifId.startsWith(NOTIF_PREFIX)) return;
+      if (!notifId.startsWith(NOTIF_PREFIX)) {return;}
+
       const entryId = notifId.slice(NOTIF_PREFIX.length);
 
       const graveyard = await getGraveyard();
       const entry = graveyard.find(e => e.id === entryId);
+
       if (entry) {
         await restoreTab(entry.url);
         await removeEntry(entry.id);
       }
+
       browser.notifications.clear(notifId).catch(() => {});
     });
   } catch {
@@ -176,15 +195,19 @@ async function updateBadge(count: number): Promise<void> {
     // Ensure pause state is hydrated — badge updates can fire before the alarm
     // handler calls ensureReady() (e.g., removeEntry from notification click).
     await ensureReady();
+
     // Pause indicator takes precedence over graveyard count — it's actionable
     // state the user needs to see immediately.
     if (isPaused()) {
       await browser.action.setBadgeText({ text: '‖' }); // ‖ double vertical line
       await browser.action.setBadgeBackgroundColor({ color: '#f59e0b' }); // amber
+
       return;
     }
+
     const text = count > 0 ? String(count) : '';
     await browser.action.setBadgeText({ text });
+
     if (count > 0) {
       await browser.action.setBadgeBackgroundColor({ color: '#6b7280' });
     }

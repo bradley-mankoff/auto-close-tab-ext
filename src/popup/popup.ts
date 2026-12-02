@@ -1,6 +1,7 @@
 import browser from 'webextension-polyfill';
 import type { GraveyardEntry } from '../shared/types';
-import { sortGraveyard, type GraveyardSortMode } from '../shared/pure';
+import { sortGraveyard } from '../shared/pure';
+import type { GraveyardSortMode } from '../shared/pure';
 import { createEntryElement } from '../shared/graveyard-ui';
 import { msg, applyI18n } from '../shared/i18n';
 
@@ -16,7 +17,7 @@ const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 const btnStash = document.getElementById('btn-stash') as HTMLButtonElement;
 const pauseBanner = document.getElementById('pause-banner')!;
 
-let allEntries: GraveyardEntry[] = [];
+let allEntries: Array<GraveyardEntry> = [];
 
 async function loadGraveyard(): Promise<void> {
   // Safari can drop the first message to a cold background page — retry once
@@ -25,12 +26,14 @@ async function loadGraveyard(): Promise<void> {
     allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
   } catch {
     await new Promise<void>((resolve) => setTimeout(resolve, 400));
+
     try {
       allEntries = await browser.runtime.sendMessage({ type: 'GET_GRAVEYARD' }) || [];
     } catch {
       allEntries = [];
     }
   }
+
   applyFilters();
 }
 
@@ -42,6 +45,7 @@ function applyFilters(): void {
   let entries = sortGraveyard(allEntries, sortMode);
 
   const query = searchInput.value.toLowerCase().trim();
+
   if (query) {
     entries = entries.filter(e =>
       e.title.toLowerCase().includes(query) ||
@@ -65,7 +69,7 @@ function createPopupEntry(entry: GraveyardEntry): HTMLElement {
   return createEntryElement(entry, { storeEntryId: true, showRemoveButton: true });
 }
 
-function render(entries: GraveyardEntry[]): void {
+function render(entries: Array<GraveyardEntry>): void {
   const total = entries.length;
   const plural = total !== 1 ? 's' : '';
   countEl.textContent = msg('tabCount', String(total), plural);
@@ -78,21 +82,25 @@ function render(entries: GraveyardEntry[]): void {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent = msg('noClosedTabs');
-    listEl.appendChild(empty);
+    listEl.append(empty);
+
     return;
   }
 
   const fragment = document.createDocumentFragment();
   const visible = entries.slice(0, RENDER_LIMIT);
+
   for (const entry of visible) {
-    fragment.appendChild(createPopupEntry(entry));
+    fragment.append(createPopupEntry(entry));
   }
-  listEl.appendChild(fragment);
+
+  listEl.append(fragment);
+
   if (total > RENDER_LIMIT) {
     const more = document.createElement('div');
     more.className = 'empty-state';
     more.textContent = `Showing ${RENDER_LIMIT} of ${total} — refine search`;
-    listEl.appendChild(more);
+    listEl.append(more);
   }
 }
 
@@ -101,18 +109,21 @@ function render(entries: GraveyardEntry[]): void {
 listEl.addEventListener('click', async (e) => {
   const target = e.target as HTMLElement;
   const item = target.closest('.graveyard-item') as HTMLElement | null;
-  if (!item) return;
+
+  if (!item) {return;}
 
   if (target.classList.contains('btn-remove')) {
     e.stopPropagation();
     const id = item.dataset.entryId!;
     await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
     await loadGraveyard();
+
     return;
   }
 
   const url = item.dataset.url;
   const id = item.dataset.entryId!;
+
   if (url) {
     await browser.runtime.sendMessage({ type: 'RESTORE_TAB', url });
     await browser.runtime.sendMessage({ type: 'REMOVE_GRAVEYARD_ENTRY', id });
@@ -121,10 +132,12 @@ listEl.addEventListener('click', async (e) => {
 });
 
 searchInput.addEventListener('input', scheduleFilter);
+
 sortSelect.addEventListener('change', applyFilters);
 
 btnClear.addEventListener('click', async () => {
-  if (allEntries.length === 0) return;
+  if (allEntries.length === 0) {return;}
+
   await browser.runtime.sendMessage({ type: 'CLEAR_GRAVEYARD' });
   await loadGraveyard();
 });
@@ -135,10 +148,12 @@ btnOptions.addEventListener('click', () => {
 
 btnStash.addEventListener('click', async () => {
   btnStash.setAttribute('disabled', '');
+
   try {
     const res = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' }) as { ok?: boolean; error?: string } | undefined;
-    if (res?.ok) await loadGraveyard();
-    else if (res?.error) btnStash.title = res.error;
+
+    if (res?.ok) {await loadGraveyard();}
+    else if (res?.error) {btnStash.title = res.error;}
   } catch {
     // Cold background — next open retries; keep popup usable.
   } finally {
@@ -152,6 +167,7 @@ function applyPauseState(paused: boolean): void {
   btnPause.classList.toggle('is-paused', paused);
   btnPause.setAttribute('aria-pressed', paused ? 'true' : 'false');
   btnPause.title = msg(paused ? 'resumeAging' : 'pauseAging');
+
   if (paused) {
     pauseBanner.removeAttribute('hidden');
   } else {
@@ -173,11 +189,13 @@ btnPause.addEventListener('click', async () => {
   const next = !currentlyPaused;
   // Optimistic UI update
   applyPauseState(next);
+
   try {
     const res = await browser.runtime.sendMessage({
       type: 'SET_PAUSE_STATE',
       paused: next,
     }) as { ok?: boolean; paused?: boolean } | undefined;
+
     // Reconcile with server-reported state (in case of error)
     if (res && typeof res.paused === 'boolean') {
       applyPauseState(res.paused);
@@ -189,4 +207,5 @@ btnPause.addEventListener('click', async () => {
 });
 
 loadGraveyard();
+
 loadPauseState();

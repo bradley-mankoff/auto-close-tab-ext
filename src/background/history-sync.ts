@@ -12,11 +12,12 @@ import { clearAll, removeEntriesByUrls } from './graveyard';
  */
 export function setupHistorySyncListener(): void {
   try {
-    if (!browser.history?.onVisitRemoved) return;
+    if (!browser.history?.onVisitRemoved) {return;}
 
     browser.history.onVisitRemoved.addListener(async (removed) => {
       const settings = await getSettings();
-      if (!settings.historySyncEnabled) return;
+
+      if (!settings.historySyncEnabled) {return;}
 
       if (removed.allHistory) {
         await clearAll();

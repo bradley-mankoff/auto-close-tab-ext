@@ -33,12 +33,14 @@ vi.mock('../shared/storage', () => ({
   exportAllData: storageMocks.exportAllData,
   importData: storageMocks.importData,
 }));
+
 vi.mock('../background/graveyard', () => ({
   restoreTab: vi.fn(async () => {}),
   removeEntry: vi.fn(async () => {}),
   clearAll: vi.fn(async () => {}),
   syncBadge: vi.fn(),
 }));
+
 vi.mock('../background/tab-tracker', () => ({
   getAllTrackedTabIds: vi.fn(() => []),
   getLastAccessed: vi.fn(),
@@ -48,6 +50,7 @@ vi.mock('../background/tab-tracker', () => ({
   setPause: vi.fn(async () => {}),
   getVisitedTabIds: vi.fn(() => []),
 }));
+
 vi.mock('../background/timer-manager', () => ({
   refreshVisualsForAllTabs: vi.fn(async () => {}),
   currentAgingMessageFor: vi.fn(async () => null),

@@ -19,7 +19,7 @@ interface FakeTab {
 }
 
 /** `count` plain tabs in one window; the first is that window's front tab. */
-function windowTabs(windowId: number, count: number): FakeTab[] {
+function windowTabs(windowId: number, count: number): Array<FakeTab> {
   return Array.from({ length: count }, (_, i) => ({
     id: windowId * 100 + i + 1,
     windowId,
@@ -30,7 +30,7 @@ function windowTabs(windowId: number, count: number): FakeTab[] {
   }));
 }
 
-const ctxFor = (tabs: FakeTab[], over: Partial<Settings> = {}) =>
+const ctxFor = (tabs: Array<FakeTab>, over: Partial<Settings> = {}) =>
   buildImmunityContext(settings(over), tabs as any);
 
 describe('front tab of every window', () => {
