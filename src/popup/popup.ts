@@ -240,10 +240,12 @@ btnStash.addEventListener('click', () => {
     try {
       const res: unknown = await browser.runtime.sendMessage({ type: 'STASH_CURRENT_TAB' });
 
-      if (isOkResult(res) && res.ok) {
-        await loadGraveyard();
-      } else if (isOkResult(res) && res.error) {
-        btnStash.title = res.error;
+      if (isOkResult(res)) {
+        if (res.ok) {
+          await loadGraveyard();
+        } else if (res.error) {
+          btnStash.title = res.error;
+        }
       }
     } catch {
       // Cold background — next open retries; keep popup usable.
