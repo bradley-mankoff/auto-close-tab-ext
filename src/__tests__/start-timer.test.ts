@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const alarms: Record<string, { periodInMinutes?: number; delayInMinutes?: number }> = {};
 
+// oxlint-disable-next-line anti-slop/no-module-mocking -- webextension-polyfill is the browser platform boundary
 vi.mock('webextension-polyfill', () => ({
   default: {
     alarms: {

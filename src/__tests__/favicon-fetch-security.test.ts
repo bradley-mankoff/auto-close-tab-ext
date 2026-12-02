@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
 import type browser from 'webextension-polyfill';
 import type { ExtensionMessage } from '../shared/types';
+import { setupMessageListener } from '../background/messaging';
 
 // Capture the registered onMessage listener so we can invoke it directly.
 let listener:
@@ -22,6 +23,7 @@ let listener:
 
 const sentToTab: Array<{ type: string; dataUrl?: string }> = [];
 
+// oxlint-disable-next-line anti-slop/no-module-mocking -- webextension-polyfill is the browser platform boundary
 vi.mock('webextension-polyfill', () => ({
   default: {
     runtime: {
@@ -42,23 +44,9 @@ vi.mock('webextension-polyfill', () => ({
   },
 }));
 
-// The message handler only needs these storage exports to exist.
-vi.mock('../shared/storage', () => ({
-  getSettings: vi.fn(), saveSettings: vi.fn(), getGraveyard: vi.fn(),
-  getLockedTabs: vi.fn(), lockTab: vi.fn(), unlockTab: vi.fn(),
-  exportAllData: vi.fn(), importData: vi.fn(),
-}));
-
-vi.mock('../background/graveyard', () => ({
-  restoreTab: vi.fn(), removeEntry: vi.fn(), clearAll: vi.fn(), syncBadge: vi.fn(),
-}));
-
-vi.mock('../background/tab-tracker', () => ({
-  getAllTrackedTabIds: vi.fn(() => []), getLastAccessed: vi.fn(),
-  getStage: vi.fn(), ensureReady: vi.fn(async () => {}), isPaused: vi.fn(),
-  setPause: vi.fn(),
-}));
-
+// The FETCH_FAVICON_REQUEST path uses only the browser port and the global
+// fetch; the storage, graveyard, tab-tracker and timer defaults (real modules)
+// are never reached on this path, so no stand-ins are passed.
 /** Build a Response-like object with a streamed body of `size` bytes. */
 function streamingResponse(url: string, size: number, contentLength: string | null, contentType = 'image/png') {
   let sent = 0;
@@ -103,12 +91,10 @@ async function callFetch(url: string): Promise<{ ok: boolean } | undefined> {
 }
 
 describe('favicon fetch security', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     listener = null;
     sentToTab.length = 0;
-    vi.resetModules();
     vi.clearAllMocks();
-    const { setupMessageListener } = await import('../background/messaging');
     setupMessageListener();
   });
 
