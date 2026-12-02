@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 import { getSettings } from '../shared/storage';
+import { logFailure } from '../shared/log';
 import { clearAll, removeEntriesByUrls } from './graveyard';
 
 /**
@@ -25,8 +26,8 @@ export function setupHistorySyncListener(): void {
         } else if (removed.urls?.length) {
           await removeEntriesByUrls(removed.urls);
         }
-      })().catch((error: unknown) => {
-        console.warn('[Aging Tabs] History sync failed:', error);
+      })().catch((cause: unknown) => {
+        logFailure('History sync failed', cause);
       });
     });
   } catch {

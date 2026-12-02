@@ -26,6 +26,17 @@ const cleanTitles = new Map<number, string>();
 let cleanTitlesLoaded = false;
 let cleanTitlesDirty = false;
 
+function isStoredString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+/** Titles our own code stored: an object whose values are all strings. */
+function isTitleMap(value: unknown): value is Record<string, string> {
+  if (typeof value !== 'object' || value === null) {return false;}
+
+  return Object.values(value).every(isStoredString);
+}
+
 async function loadCleanTitles(openTabIds: Set<number>): Promise<void> {
   if (cleanTitlesLoaded) {return;}
 
@@ -33,15 +44,15 @@ async function loadCleanTitles(openTabIds: Set<number>): Promise<void> {
 
   try {
     const res = await browser.storage.local.get(CLEAN_TITLES_KEY);
-    const stored = res[CLEAN_TITLES_KEY];
+    const stored: unknown = res[CLEAN_TITLES_KEY];
 
-    if (stored && typeof stored === 'object') {
+    if (isTitleMap(stored)) {
       // Prune stale entries from previous sessions (tabIds get recycled)
       for (const [k, v] of Object.entries(stored)) {
         const tabId = Number(k);
 
         if (openTabIds.has(tabId)) {
-          cleanTitles.set(tabId, v as string);
+          cleanTitles.set(tabId, v);
         }
       }
     }
@@ -276,7 +287,7 @@ async function applyAging(
 
         // Discard leaves the tab open, so it keeps its place in the floor; only
         // a close takes one back out.
-        const canDiscard = settings.expireAction === 'discard' && typeof browser.tabs.discard === 'function';
+        const canDiscard = settings.expireAction === 'discard' && browser.tabs.discard !== undefined;
 
         if (canDiscard) {
           if (tab.discarded) {continue;}
@@ -325,7 +336,14 @@ async function repaintFrozenVisuals(settings: Settings): Promise<void> {
   const visuals = visualsOf(settings);
   const timeoutMs = settings.timeoutMinutes * 60 * 1000;
   const allTabs = await browser.tabs.query({});
-  const tabMap = new Map(allTabs.map(t => [t.id!, t]));
+  const tabMap = new Map<number, browser.Tabs.Tab>();
+
+  for (const t of allTabs) {
+    if (t.id === undefined) {continue;}
+
+    tabMap.set(t.id, t);
+  }
+
   const immunityCtx = buildImmunityContext(settings, allTabs, await getLockedTabs(), getVisitedTabIds());
 
   for (const tabId of getAllTrackedTabIds()) {

@@ -34,6 +34,8 @@ export default defineConfig({
     'anti-slop/no-unknown-parameters': 'error',
     'anti-slop/require-readable-spacing': 'error',
     'anti-slop/require-safety-comment-for-type-assertion': 'error',
+    // Catch callbacks name their unknown parameter cause, the one name anti-slop/no-unknown-parameters allows.
+    'unicorn/catch-error-name': ['error', { ignore: ['^cause$'] }],
   },
   overrides: [
     {

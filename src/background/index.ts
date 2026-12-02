@@ -6,6 +6,7 @@ import { setupContextMenuListeners, createContextMenuItems, toggleLockForTab } f
 import { syncBadge, setupNotificationListener } from './graveyard';
 import { setupHistorySyncListener } from './history-sync';
 import { isRestrictedUrl } from '../shared/pure';
+import { logFailure, logError } from '../shared/log';
 
 // Register all listeners synchronously at module load. MV3 requires this so
 // wake-up events are not dropped before async init completes.
@@ -22,8 +23,8 @@ setupHistorySyncListener();
 setupKeyboardShortcuts();
 
 browser.alarms.onAlarm.addListener((alarm) => {
-  void onAlarmFired(alarm).catch((error: unknown) => {
-    console.error('[Aging Tabs] Alarm handler error:', error);
+  void onAlarmFired(alarm).catch((cause: unknown) => {
+    logError('Alarm handler error', cause);
   });
 });
 
@@ -31,7 +32,7 @@ browser.alarms.onAlarm.addListener((alarm) => {
 // if the alarm already exists (persisted across SW restarts), this is a cheap
 // no-op. This guards against edge cases where the alarm was never created
 // (e.g., onInstalled didn't fire reliably) without resetting the countdown.
-startTimer().catch((error: unknown) => console.error('[Aging Tabs] startTimer error:', error));
+startTimer().catch((cause: unknown) => logError('startTimer error', cause));
 
 // Full initialization — only runs on browser startup or extension install/update,
 // NOT on every SW wake-up. Alarms and context menus persist across SW restarts,
@@ -60,7 +61,7 @@ async function init(freshInstall: boolean, freshSession: boolean): Promise<void>
       }).catch(() => {});
     }
   } catch (error) {
-    console.error('[Aging Tabs] Init error:', error);
+    logError('Init error', error);
   }
 
   void injectContentScripts();
@@ -78,8 +79,8 @@ function setupKeyboardShortcuts(): void {
           await toggleLockForTab(tab.id);
         }
       }
-    })().catch((error: unknown) => {
-      console.warn('[Aging Tabs] Keyboard shortcut failed:', error);
+    })().catch((cause: unknown) => {
+      logFailure('Keyboard shortcut failed', cause);
     });
   });
 }
@@ -89,17 +90,17 @@ async function injectContentScripts(): Promise<void> {
     if (!browser.scripting?.executeScript) {return;}
 
     const tabs = await browser.tabs.query({});
-    const eligible = tabs.filter(t => t.id && t.url && !isRestrictedUrl(t.url));
+    const eligible = tabs.filter((t): t is browser.Tabs.Tab & { id: number; url: string } => t.id !== undefined && t.url !== undefined && !isRestrictedUrl(t.url));
     await Promise.allSettled(
       eligible.map(t =>
         browser.scripting.executeScript({
-          target: { tabId: t.id! },
+          target: { tabId: t.id },
           files: ['browser-polyfill.js', 'content.js'],
         })
       )
     );
   } catch (error) {
-    console.warn('[Aging Tabs] Content script injection failed:', error);
+    logFailure('Content script injection failed', error);
   }
 }
 
@@ -112,8 +113,8 @@ async function injectContentScripts(): Promise<void> {
 //   valid -> preserve timers and locks (a reset here would wipe them on every
 //   auto-update).
 browser.runtime.onStartup.addListener(() => {
-  void init(false, true).catch((error: unknown) => {
-    console.error('[Aging Tabs] Init error:', error);
+  void init(false, true).catch((cause: unknown) => {
+    logError('Init error', cause);
   });
 });
 
@@ -126,8 +127,8 @@ browser.runtime.onInstalled.addListener((details) => {
   const migrating = details.reason === 'update'
     && isOlderThan(details.previousVersion, SESSION_MODEL_VERSION);
 
-  void init(freshInstall, freshInstall || migrating).catch((error: unknown) => {
-    console.error('[Aging Tabs] Init error:', error);
+  void init(freshInstall, freshInstall || migrating).catch((cause: unknown) => {
+    logError('Init error', cause);
   });
   // Always recreate menu items on install/update (handles permission changes)
   createContextMenuItems();

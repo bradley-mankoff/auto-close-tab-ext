@@ -1,11 +1,108 @@
 import browser from 'webextension-polyfill';
 import type { Settings, GraveyardEntry, AgingStage } from './types';
-import { DEFAULT_SETTINGS, STORAGE_KEYS, MIN_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES } from './constants';
+import { DEFAULT_SETTINGS, STORAGE_KEYS, MIN_TIMEOUT_MINUTES, MAX_TIMEOUT_MINUTES, MAX_STAGE } from './constants';
 import { capGraveyard, normalizeStageThresholds } from './pure';
+
+// --- Storage-decoding guards ---
+// typeof checks live in these type guards (where the rule allows them) so the
+// readers below branch on domain values instead of representations. Each
+// guard's parameter is its predicate subject, which is how
+// no-unknown-parameters recognizes boundary parsing.
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === 'string';
+}
+
+/** Any object our own code wrote; field-level validation happens downstream. */
+function isSettingsObject(value: unknown): value is Partial<Settings> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** A plain stored object: container shape only, entries are re-checked by callers. */
+function isPlainObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isAgingStageValue(value: unknown): value is AgingStage {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_STAGE;
+}
+
+/** A stored graveyard entry: every field our own code writes, re-checked on read. */
+function isStoredGraveyardEntry(value: unknown): value is GraveyardEntry {
+  if (typeof value !== 'object' || value === null) {return false;}
+
+  if (!('id' in value) || !('url' in value) || !('title' in value)) {return false;}
+
+  if (!('faviconUrl' in value) || !('closedAt' in value) || !('domain' in value)) {return false;}
+
+  const id: unknown = value.id;
+  const url: unknown = value.url;
+  const title: unknown = value.title;
+  const faviconUrl: unknown = value.faviconUrl;
+  const closedAt: unknown = value.closedAt;
+  const domain: unknown = value.domain;
+
+  return typeof id === 'string' && typeof url === 'string' && typeof title === 'string'
+    && typeof faviconUrl === 'string' && isFiniteNumber(closedAt) && typeof domain === 'string';
+}
+
+/** The JSON import document: an object whose known sections are re-validated below. */
+interface ImportDocument {
+  settings?: unknown;
+  graveyard?: unknown;
+  lockedTabs?: unknown;
+}
+
+/** Payload assembled during import: only sections that validated are present. */
+type ImportPayload = {
+  graveyard?: Array<GraveyardEntry>;
+  lockedTabs?: Array<number>;
+};
+
+function isImportDocument(value: unknown): value is ImportDocument {
+  return typeof value === 'object' && value !== null;
+}
+
+function isUsableImportId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+interface RawGraveyardEntry {
+  url: string;
+  title: string;
+  closedAt: number;
+  id?: unknown;
+  faviconUrl?: unknown;
+  domain?: unknown;
+}
+
+/** A graveyard entry from an import file: required fields typed, optionals re-checked by the caller. */
+function isRawGraveyardEntry(value: unknown): value is RawGraveyardEntry {
+  if (typeof value !== 'object' || value === null) {return false;}
+
+  if (!('url' in value) || !('title' in value) || !('closedAt' in value)) {return false;}
+
+  const url: unknown = value.url;
+  const title: unknown = value.title;
+  const closedAt: unknown = value.closedAt;
+
+  return typeof url === 'string' && typeof title === 'string' && isFiniteNumber(closedAt);
+}
+
+function isLockableTabId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
 
 // --- Settings validation ---
 
-function toFiniteNumber(value: unknown, fallback: number): number {
+function toFiniteNumber(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- toFiniteNumber is the I/O-boundary parser: it coerces unknown stored values to finite numbers so callers branch on domain values.
+  value: unknown,
+  fallback: number
+): number {
   const n = Number(value);
 
   return Number.isFinite(n) ? n : fallback;
@@ -45,9 +142,9 @@ function sanitizeSettings(stored: Partial<Settings> | undefined): Settings {
 export async function getSettings(): Promise<Settings> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
-    const stored = result[STORAGE_KEYS.SETTINGS] as Partial<Settings> | undefined;
+    const stored: unknown = result[STORAGE_KEYS.SETTINGS];
 
-    return sanitizeSettings(stored);
+    return sanitizeSettings(isSettingsObject(stored) ? stored : undefined);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -95,8 +192,19 @@ export async function saveSettings(partial: Partial<Settings>): Promise<Settings
 export async function getTabTimes(): Promise<Record<number, number>> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.TAB_TIMES);
+    const stored: unknown = result[STORAGE_KEYS.TAB_TIMES];
 
-    return (result[STORAGE_KEYS.TAB_TIMES] as Record<number, number> | undefined) ?? {};
+    // One bad value used to fail the whole record and reset every tab's
+    // timer; keep the finite entries and drop only the corrupt ones.
+    if (!isPlainObject(stored)) {return {};}
+
+    const times: Record<number, number> = {};
+
+    for (const [k, v] of Object.entries(stored)) {
+      if (isFiniteNumber(v)) {times[Number(k)] = v;}
+    }
+
+    return times;
   } catch {
     return {};
   }
@@ -111,8 +219,17 @@ export async function setTabTimes(times: Record<number, number>): Promise<void> 
 export async function getTabStages(): Promise<Record<number, AgingStage>> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.TAB_STAGES);
+    const stored: unknown = result[STORAGE_KEYS.TAB_STAGES];
 
-    return (result[STORAGE_KEYS.TAB_STAGES] as Record<number, AgingStage> | undefined) ?? {};
+    if (!isPlainObject(stored)) {return {};}
+
+    const stages: Record<number, AgingStage> = {};
+
+    for (const [k, v] of Object.entries(stored)) {
+      if (isAgingStageValue(v)) {stages[Number(k)] = v;}
+    }
+
+    return stages;
   } catch {
     return {};
   }
@@ -127,9 +244,11 @@ export async function setTabStages(stages: Record<number, AgingStage>): Promise<
 export async function getGraveyard(): Promise<Array<GraveyardEntry>> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.GRAVEYARD);
-    const data = result[STORAGE_KEYS.GRAVEYARD];
+    const data: unknown = result[STORAGE_KEYS.GRAVEYARD];
 
-    return Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) {return [];}
+
+    return data.filter(isStoredGraveyardEntry);
   } catch {
     return [];
   }
@@ -165,9 +284,9 @@ export async function clearGraveyard(): Promise<void> {
 export async function getPausedSince(): Promise<number | null> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.PAUSED_SINCE);
-    const value = result[STORAGE_KEYS.PAUSED_SINCE];
+    const value: unknown = result[STORAGE_KEYS.PAUSED_SINCE];
 
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    return isFiniteNumber(value) ? value : null;
   } catch {
     return null;
   }
@@ -186,9 +305,11 @@ export async function setPausedSince(value: number | null): Promise<void> {
 export async function getLockedTabs(): Promise<Array<number>> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.LOCKED_TABS);
-    const data = result[STORAGE_KEYS.LOCKED_TABS];
+    const data: unknown = result[STORAGE_KEYS.LOCKED_TABS];
 
-    return Array.isArray(data) ? data : [];
+    if (!Array.isArray(data)) {return [];}
+
+    return data.filter(isLockableTabId);
   } catch {
     return [];
   }
@@ -249,37 +370,31 @@ export async function exportAllData(): Promise<string> {
 }
 
 export async function importData(jsonString: string): Promise<void> {
-  const data = JSON.parse(jsonString);
+  const data: unknown = JSON.parse(jsonString);
 
-  if (typeof data !== 'object' || data === null) {throw new Error('Invalid data');}
+  if (!isImportDocument(data)) {throw new Error('Invalid data');}
 
-  const toImport: Record<string, unknown> = {};
+  const toImport: ImportPayload = {};
 
   // Settings — run through saveSettings validation
-  if (data[STORAGE_KEYS.SETTINGS] && typeof data[STORAGE_KEYS.SETTINGS] === 'object') {
-    await saveSettings(data[STORAGE_KEYS.SETTINGS]);
+  if (isSettingsObject(data.settings)) {
+    await saveSettings(data.settings);
   }
 
   // Graveyard — validate each entry, require finite timestamps, cap to max size
-  if (Array.isArray(data[STORAGE_KEYS.GRAVEYARD])) {
+  if (Array.isArray(data.graveyard)) {
     const settings = await getSettings();
     const cap = settings.graveyardMaxSize === 0 ? 10_000 : settings.graveyardMaxSize;
     const seen = new Set<string>();
-    const valid = [];
+    const valid: Array<GraveyardEntry> = [];
 
-    for (const e of data[STORAGE_KEYS.GRAVEYARD]) {
-      if (typeof e !== 'object' || e === null) {continue;}
+    for (const e of data.graveyard) {
+      if (!isRawGraveyardEntry(e)) {continue;}
 
-      const rec = e as Record<string, unknown>;
+      if (e.url.length > 8192 || e.title.length > 1024) {continue;}
 
-      if (typeof rec.url !== 'string' || typeof rec.title !== 'string') {continue;}
-
-      if (typeof rec.closedAt !== 'number' || !Number.isFinite(rec.closedAt)) {continue;}
-
-      if (rec.url.length > 8192 || rec.title.length > 1024) {continue;}
-
-      const id = typeof rec.id === 'string' && rec.id.length > 0 && rec.id.length <= 128
-        ? rec.id
+      const id = isUsableImportId(e.id)
+        ? e.id
         : `imported-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
       if (seen.has(id)) {continue;}
@@ -287,11 +402,11 @@ export async function importData(jsonString: string): Promise<void> {
       seen.add(id);
       valid.push({
         id,
-        url: rec.url,
-        title: rec.title,
-        faviconUrl: typeof rec.faviconUrl === 'string' ? rec.faviconUrl.slice(0, 8192) : '',
-        closedAt: rec.closedAt,
-        domain: typeof rec.domain === 'string' ? rec.domain.slice(0, 256) : '',
+        url: e.url,
+        title: e.title,
+        faviconUrl: isString(e.faviconUrl) ? e.faviconUrl.slice(0, 8192) : '',
+        closedAt: e.closedAt,
+        domain: isString(e.domain) ? e.domain.slice(0, 256) : '',
       });
 
       if (valid.length >= cap) {break;}
@@ -301,11 +416,11 @@ export async function importData(jsonString: string): Promise<void> {
   }
 
   // Locked tabs — positive integer ids only, deduped and bounded
-  if (Array.isArray(data[STORAGE_KEYS.LOCKED_TABS])) {
+  if (Array.isArray(data.lockedTabs)) {
     const seen = new Set<number>();
 
-    for (const id of data[STORAGE_KEYS.LOCKED_TABS]) {
-      if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) {continue;}
+    for (const id of data.lockedTabs) {
+      if (!isLockableTabId(id)) {continue;}
 
       if (seen.size >= 1000) {break;}
 

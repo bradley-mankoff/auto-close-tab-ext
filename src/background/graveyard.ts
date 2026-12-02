@@ -2,6 +2,7 @@ import browser from 'webextension-polyfill';
 import type { GraveyardEntry } from '../shared/types';
 import { addToGraveyard, getGraveyard, getSettings, setGraveyard, removeFromGraveyard, clearGraveyard as storageClearGraveyard } from '../shared/storage';
 import { stripAgingPrefix, extractDomain, expireGraveyardEntries } from '../shared/pure';
+import { logFailure } from '../shared/log';
 import { BLINK_CLOSING_TEXT } from '../shared/constants';
 import { msg } from '../shared/i18n';
 import { isPaused, ensureReady } from './tab-tracker';
@@ -148,8 +149,8 @@ function showCloseNotification(entry: GraveyardEntry): void {
     iconUrl: browser.runtime.getURL('icons/icon-128.png'),
     title: msg('notifTabClosed'),
     message: entry.domain ? `${entry.title} (${entry.domain})` : entry.title,
-  }).catch((error: unknown) => {
-    console.warn('[Aging Tabs] Notification failed:', error);
+  }).catch((cause: unknown) => {
+    logFailure('Notification failed', cause);
   });
 
   // Chrome clamps alarm delays to a 30s minimum in release builds, so 0.5 is the
@@ -182,8 +183,8 @@ export function setupNotificationListener(): void {
         }
 
         browser.notifications.clear(notifId).catch(() => {});
-      })().catch((error: unknown) => {
-        console.warn('[Aging Tabs] Notification click failed:', error);
+      })().catch((cause: unknown) => {
+        logFailure('Notification click failed', cause);
       });
     });
   } catch {

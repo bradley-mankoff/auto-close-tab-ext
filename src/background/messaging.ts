@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 import type { ExtensionMessage } from '../shared/types';
+import { logFailure } from '../shared/log';
 import { getSettings, saveSettings, getGraveyard, getLockedTabs, lockTab, unlockTab, exportAllData, importData } from '../shared/storage';
 import { restoreTab, removeEntry, clearAll, stashTab, syncBadge } from './graveyard';
 import { getAllTrackedTabIds, getLastAccessed, getStage, ensureReady, isPaused, setPause, getVisitedTabIds } from './tab-tracker';
@@ -9,6 +10,40 @@ function isExtensionSender(sender: browser.Runtime.MessageSender): boolean {
   const extOrigin = browser.runtime.getURL('');
 
   return !!sender.url?.startsWith(extOrigin);
+}
+
+// Every message type the background handles. An unknown sender can only reach
+// the switch below with one of these discriminants; anything else is ignored.
+const KNOWN_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'CONTENT_READY',
+  'FETCH_FAVICON_REQUEST',
+  'GET_GRAVEYARD',
+  'GET_SETTINGS',
+  'GET_TAB_STATES',
+  'RESTORE_TAB',
+  'REMOVE_GRAVEYARD_ENTRY',
+  'CLEAR_GRAVEYARD',
+  'STASH_CURRENT_TAB',
+  'SAVE_SETTINGS',
+  'LOCK_TAB',
+  'UNLOCK_TAB',
+  'GET_LOCKED_TABS',
+  'GET_VISITED_TABS',
+  'GET_PAUSE_STATE',
+  'SET_PAUSE_STATE',
+  'EXPORT_DATA',
+  'IMPORT_DATA',
+]);
+
+/** Parse one incoming runtime message at the I/O boundary; typed values flow from here. */
+function isExtensionMessage(value: unknown): value is ExtensionMessage {
+  if (typeof value !== 'object' || value === null) {return false;}
+
+  if (!('type' in value)) {return false;}
+
+  const type: unknown = value.type;
+
+  return typeof type === 'string' && KNOWN_MESSAGE_TYPES.has(type);
 }
 
 function isAllowedFaviconUrl(url: string): boolean {
@@ -152,8 +187,11 @@ async function fetchFaviconDataUrl(url: string): Promise<string | null> {
 
 export function setupMessageListener(): void {
   browser.runtime.onMessage.addListener(
-    (message: unknown, sender: browser.Runtime.MessageSender): Promise<any> | undefined => {
-      const msg = message as ExtensionMessage;
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters, quality/no-unknown-returns -- runtime.onMessage dictates this signature; the message is parsed first thing inside by isExtensionMessage and each branch returns its own domain type.
+    (message: unknown, sender: browser.Runtime.MessageSender): Promise<unknown> | undefined => {
+      if (!isExtensionMessage(message)) {return undefined;}
+
+      const msg = message;
 
       switch (msg.type) {
         // --- Content script messages (any sender) ---
@@ -181,8 +219,8 @@ export function setupMessageListener(): void {
                   type: 'FETCH_FAVICON_RESULT',
                   dataUrl,
                   requestId,
-                }).catch((error: unknown) => {
-                  console.warn('[Aging Tabs] Favicon result send failed:', error);
+                }).catch((cause: unknown) => {
+                  logFailure('Favicon result send failed', cause);
                 });
 
                 return { ok: true };
@@ -307,7 +345,7 @@ export function setupMessageListener(): void {
           return importData(msg.data)
             .then(() => syncBadge().catch(() => {}))
             .then(() => ({ ok: true }))
-            .catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : 'Invalid data' }));
+            .catch((cause: unknown) => ({ ok: false, error: cause instanceof Error ? cause.message : 'Invalid data' }));
 
         default:
           return undefined;

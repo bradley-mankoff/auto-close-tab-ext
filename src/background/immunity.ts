@@ -46,6 +46,19 @@ function floorGroupOf(tab: Pick<browser.Tabs.Tab, 'windowId'>, settings: Setting
     : ALL_WINDOWS;
 }
 
+/**
+ * Whether the tab belongs to a live tab group. webextension-polyfill's Tab
+ * type predates the groupId field, so read it through an `in` narrow plus a
+ * number guard instead of an assertion.
+ */
+function isGroupedTab(tab: browser.Tabs.Tab): tab is browser.Tabs.Tab & { groupId: number } {
+  if (!('groupId' in tab)) {return false;}
+
+  const groupId: unknown = tab.groupId;
+
+  return typeof groupId === 'number' && groupId !== -1;
+}
+
 const EMPTY_TAB_URLS = new Set(['about:blank', 'about:newtab', 'chrome://newtab/']);
 
 export function buildImmunityContext(
@@ -102,7 +115,7 @@ export function isImmune(
   if (ctx.floor.countFor(tab) <= ctx.settings.minTabCount) {return true;}
 
   // Tab groups protection (FF 138+ / Chrome)
-  if (ctx.settings.protectGroupedTabs && (tab as any).groupId !== undefined && (tab as any).groupId !== -1) {
+  if (ctx.settings.protectGroupedTabs && isGroupedTab(tab)) {
     return true;
   }
 

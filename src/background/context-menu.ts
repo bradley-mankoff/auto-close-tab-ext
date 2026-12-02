@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 import { isTabLocked, lockTab, unlockTab } from '../shared/storage';
+import { logFailure } from '../shared/log';
 import { msg } from '../shared/i18n';
 
 const MENU_ID = 'aging-tabs-lock-toggle';
@@ -44,10 +45,10 @@ export function setupContextMenuListeners(): void {
             try {
               await browser.contextMenus.refresh();
             } catch (error: unknown) {
-              console.warn('[Aging Tabs] Context menu refresh failed:', error);
+              logFailure('Context menu refresh failed', error);
             }
-          })().catch((error: unknown) => {
-            console.warn('[Aging Tabs] Context menu show failed:', error);
+          })().catch((cause: unknown) => {
+            logFailure('Context menu show failed', cause);
           });
         });
       }
@@ -60,8 +61,8 @@ export function setupContextMenuListeners(): void {
         if (info.menuItemId !== MENU_ID || !tab?.id) {return;}
 
         await toggleLockForTab(tab.id);
-      })().catch((error: unknown) => {
-        console.warn('[Aging Tabs] Context menu toggle failed:', error);
+      })().catch((cause: unknown) => {
+        logFailure('Context menu toggle failed', cause);
       });
     });
   } catch {

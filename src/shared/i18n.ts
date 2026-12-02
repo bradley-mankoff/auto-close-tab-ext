@@ -45,19 +45,34 @@ export function applyI18n(): void {
   document.documentElement.lang = browser.i18n.getUILanguage?.() || document.documentElement.lang || 'en';
 
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
-    const key = el.dataset.i18n!;
+    const key = el.dataset.i18n;
+
+    if (key === undefined) {continue;}
+
     el.textContent = msg(key);
   }
 
   for (const el of document.querySelectorAll<HTMLInputElement>('[data-i18n-placeholder]')) {
-    el.placeholder = msg(el.dataset.i18nPlaceholder!);
+    const key = el.dataset.i18nPlaceholder;
+
+    if (key === undefined) {continue;}
+
+    el.placeholder = msg(key);
   }
 
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-title]')) {
-    el.title = msg(el.dataset.i18nTitle!);
+    const key = el.dataset.i18nTitle;
+
+    if (key === undefined) {continue;}
+
+    el.title = msg(key);
   }
 
   for (const el of document.querySelectorAll<HTMLElement>('[data-i18n-aria-label]')) {
-    el.setAttribute('aria-label', msg(el.dataset.i18nAriaLabel!));
+    const key = el.dataset.i18nAriaLabel;
+
+    if (key === undefined) {continue;}
+
+    el.setAttribute('aria-label', msg(key));
   }
 }
