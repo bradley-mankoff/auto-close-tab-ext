@@ -1,3 +1,5 @@
+> Fork of [ndokutovich/auto-close-tab-ext](https://github.com/ndokutovich/auto-close-tab-ext), made by [ndokutovich](https://github.com/ndokutovich). This copy is maintained by Bradley Mankoff.
+
 # Aging Tabs
 
 Browser extension that auto-closes inactive tabs with visual aging feedback. Inspired by the original Aging Tabs (Dao Gottwald, ~2008) that died with Firefox 57.
