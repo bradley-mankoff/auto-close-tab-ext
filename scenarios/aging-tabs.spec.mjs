@@ -6,10 +6,11 @@
  */
 
 import { chromium } from 'playwright';
+import { extensionLaunchOptions, prepareLocalizedExtension } from './extension-launch.mjs';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const __dirname = import.meta.dirname;
@@ -24,33 +25,41 @@ const CDN_HOST = 'cdn.aging-tabs.test';
 
 // --- Helpers ---
 
-async function launchWithExtension() {
-  context = await chromium.launchPersistentContext('', {
-    headless: false,
-    args: [
-      `--disable-extensions-except=${EXT_PATH}`,
-      `--load-extension=${EXT_PATH}`,
-      '--no-first-run',
-      '--disable-default-apps',
-      // Gives the favicon fixture a non-loopback hostname. The background
-      // refuses to fetch private addresses (SSRF guard), so a 127.0.0.1 icon
-      // could never exercise the cross-origin path.
-      `--host-resolver-rules=MAP ${CDN_HOST} 127.0.0.1`,
-    ],
-    viewport: { width: 1280, height: 800 },
-  });
+// The one shared launch for every scenario: extensionLaunchOptions runs the
+// browser hidden (Playwright Chromium new headless mode) and throws before
+// launch if a launch ever asks for a visible browser, so running these
+// scenarios opens no window and takes no focus on the Mac.
+async function launchExtensionContext(overrides = {}) {
+  const launchedContext = await chromium.launchPersistentContext('', extensionLaunchOptions({
+    extensionPath: EXT_PATH,
+    ...overrides,
+  }));
 
-  const sw = await context.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
-  extId = sw?.url().split('/')[2];
+  const serviceWorker = await launchedContext.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
+  let launchedExtId = serviceWorker?.url().split('/')[2];
 
-  if (!extId) {
-    for (const w of context.serviceWorkers()) {
-      if (w.url().includes('chrome-extension://')) {
-        extId = w.url().split('/')[2];
+  if (!launchedExtId) {
+    for (const worker of launchedContext.serviceWorkers()) {
+      if (worker.url().includes('chrome-extension://')) {
+        launchedExtId = worker.url().split('/')[2];
         break;
       }
     }
   }
+
+  return { context: launchedContext, extId: launchedExtId };
+}
+
+async function launchWithExtension() {
+  const launched = await launchExtensionContext({
+    // Gives the favicon fixture a non-loopback hostname. The background
+    // refuses to fetch private addresses (SSRF guard), so a 127.0.0.1 icon
+    // could never exercise the cross-origin path.
+    extraArgs: [`--host-resolver-rules=MAP ${CDN_HOST} 127.0.0.1`],
+  });
+
+  context = launched.context;
+  extId = launched.extId;
 }
 
 async function openPopup() {
@@ -773,8 +782,12 @@ scenario('Title blink works without the title prefix', async () => {
   try {
     const { sameOriginPage } = await startFaviconFixture();
     // Prefix off, blink ON — the previously-dead combination. faviconDimming on
-    // gives us a reliable progress signal.
-    await setSettings({ timeoutMinutes: 2, minTabCount: 0, faviconDimming: true, titlePrefix: false, titleBlink: true });
+    // gives us a reliable progress signal. The timeout is one minute (not
+    // two) so stage 3 arrives at about 36s, before the 60s OS idle detector
+    // can engage and an idle-to-active shift push the tab's age back: in a
+    // hidden browser, synthetic jiggle does not reset the OS idle timer the
+    // way a person at the machine does.
+    await setSettings({ timeoutMinutes: 1, minTabCount: 0, faviconDimming: true, titlePrefix: false, titleBlink: true });
 
     const page = await context.newPage();
     await page.goto(sameOriginPage);
@@ -785,9 +798,10 @@ scenario('Title blink works without the title prefix', async () => {
     // Phase 1 — confirm the tab actually aged to a blinking stage (>=3), using
     // the extension's own stage as the signal. Separates "did not age" (an
     // environment/idle stall) from "aged but did not blink" (the real thing).
-    // Inject real input each poll: with no user activity the OS goes idle after
-    // 60s and idle compensation shifts the timer forward, stalling aging in an
-    // automated run. A moving cursor keeps the session active.
+    // Inject input each poll anyway: with no user activity the OS goes idle
+    // after 60s and idle compensation shifts the timer forward when activity
+    // resumes, stalling aging in an automated run. The one-minute timeout
+    // above keeps this scenario ahead of that shift.
     let maxStage = 0;
     let jiggle = 0;
     const ageDeadline = Date.now() + 140_000;
@@ -903,15 +917,17 @@ scenario('Unvisited tab is protected until first opened', async () => {
   try {
     await setSettings({ timeoutMinutes: 1, minTabCount: 0, protectUnvisited: true, reprotectRestoredTabs: false, faviconDimming: true, titlePrefix: false, titleBlink: false });
 
-    // A launcher page with a link; ctrl-click opens the target in a BACKGROUND
-    // tab (never activated) — the genuine "unvisited" path.
+    // A launcher page with a link; ControlOrMeta-click (Cmd on macOS, Ctrl
+    // elsewhere) opens the target in a BACKGROUND tab (never activated) —
+    // the genuine "unvisited" path. A plain Control-click opens nothing on
+    // macOS Chromium, hidden or shown.
     const launcher = await context.newPage();
     await launcher.setContent('<a id="lnk" href="https://example.com/">open</a>');
     await launcher.bringToFront();
 
     const before = new Set(Object.keys(await states()).map(Number));
     const opened = context.waitForEvent('page');
-    await launcher.click('#lnk', { modifiers: ['Control'] });
+    await launcher.click('#lnk', { modifiers: ['ControlOrMeta'] });
     const bgPage = await opened;
     await bgPage.waitForLoadState('domcontentloaded').catch(() => {});
 
@@ -965,35 +981,22 @@ scenario('Unvisited tab is protected until first opened', async () => {
 });
 
 scenario('Russian locale', async () => {
-  // Launch a separate context with Russian locale
+  // Launch a separate context with Russian locale. Hidden Chromium on macOS
+  // picks the extension catalog from the system UI locale and ignores
+  // --lang for it, so launch a prepared copy whose only catalog is ru and
+  // whose default_locale names it (see prepareLocalizedExtension).
   let ruContext;
+  const ruExtPath = prepareLocalizedExtension(EXT_PATH, 'ru');
 
   try {
-    ruContext = await chromium.launchPersistentContext('', {
-      headless: false,
-      args: [
-        `--disable-extensions-except=${EXT_PATH}`,
-        `--load-extension=${EXT_PATH}`,
-        '--no-first-run',
-        '--disable-default-apps',
-        '--lang=ru',
-      ],
+    const launched = await launchExtensionContext({
+      extensionPath: ruExtPath,
       locale: 'ru-RU',
-      viewport: { width: 1280, height: 800 },
+      extraArgs: ['--lang=ru'],
     });
 
-    // Get extension ID from service worker
-    const sw = await ruContext.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
-    let ruExtId = sw?.url().split('/')[2];
-
-    if (!ruExtId) {
-      for (const w of ruContext.serviceWorkers()) {
-        if (w.url().includes('chrome-extension://')) {
-          ruExtId = w.url().split('/')[2];
-          break;
-        }
-      }
-    }
+    ruContext = launched.context;
+    const ruExtId = launched.extId;
 
     if (!ruExtId) {throw new Error('Could not get extension ID in Russian locale context');}
 
@@ -1020,6 +1023,8 @@ scenario('Russian locale', async () => {
     await popup.close();
   } finally {
     if (ruContext) {await ruContext.close();}
+
+    rmSync(ruExtPath, { recursive: true, force: true });
   }
 });
 
