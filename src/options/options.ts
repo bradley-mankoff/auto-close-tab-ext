@@ -39,8 +39,19 @@ const historySyncToggle = requireElement('historySyncEnabled', HTMLInputElement)
 const historySyncField = requireElement('history-sync-field', HTMLElement);
 const welcomeBanner = requireElement('welcome-banner', HTMLElement);
 const btnWelcomeDismiss = requireElement('btn-welcome-dismiss', HTMLButtonElement);
-const btnSave = requireElement('btn-save', HTMLButtonElement);
 const saveStatusEl = requireElement('save-status', HTMLElement);
+
+// Autosave state. `activeTypedField` is the typed field currently being
+// edited, so a save result never rewrites it mid-typing. Saves are queued
+// through `saveInFlight`/`savePending` so two quick changes cannot land out
+// of order; the last change wins.
+let activeTypedField: HTMLElement | null = null;
+let saveInFlight = false;
+let savePending = false;
+let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+const TYPING_PAUSE_MS = 500;
+const STATUS_MESSAGE_MS = 2000;
 
 /** IMPORT_DATA result: parsed at the boundary so callers branch on domain values. */
 function isImportResult(value: unknown): value is { ok: boolean; error?: string } {
@@ -69,9 +80,17 @@ function isImportResult(value: unknown): value is { ok: boolean; error?: string 
   return true;
 }
 
+/** Write a stored value into a typed field, unless it is the one being edited. */
+function setValueUnlessBeingEdited(field: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  if (activeTypedField !== field) {
+    field.value = value;
+  }
+}
+
 function applySettingsToForm(settings: Settings): void {
-  timeoutInput.value = String(settings.timeoutMinutes);
-  minTabsInput.value = String(settings.minTabCount);
+  setValueUnlessBeingEdited(timeoutInput, String(settings.timeoutMinutes));
+  setValueUnlessBeingEdited(minTabsInput, String(settings.minTabCount));
+
   countPerWindowToggle.checked = settings.countTabsPerWindow;
   expireActionSelect.value = settings.expireAction;
   closeEmptyToggle.checked = settings.closeEmptyTabs;
@@ -83,8 +102,10 @@ function applySettingsToForm(settings: Settings): void {
   titleToggle.checked = settings.titlePrefix;
   titleBlinkToggle.checked = settings.titleBlink;
   applyStageSettings(settings);
-  whitelistArea.value = settings.whitelistedDomains.join('\n');
-  graveyardSizeInput.value = String(settings.graveyardMaxSize);
+
+  setValueUnlessBeingEdited(whitelistArea, settings.whitelistedDomains.join('\n'));
+  setValueUnlessBeingEdited(graveyardSizeInput, String(settings.graveyardMaxSize));
+
   graveyardRetentionSelect.value = String(settings.graveyardRetentionDays);
   historySyncToggle.checked = settings.historySyncEnabled;
 }
@@ -133,7 +154,7 @@ function applyStageSettings(settings: Settings): void {
   stageField.hidden = custom === null;
   const values = custom ?? evenStages(settings.timeoutMinutes);
   stageInputs.forEach((input, i) => {
-    input.value = String(values[i]);
+    setValueUnlessBeingEdited(input, String(values[i]));
   });
   stageErrorEl.hidden = true;
   refreshCustomStageAvailability();
@@ -185,6 +206,7 @@ customStagesToggle.addEventListener('change', () => {
   }
 
   stageErrorEl.hidden = true;
+  requestSave();
 });
 
 // A timeout change can make custom stages unavailable, or move the ceiling the
@@ -194,18 +216,41 @@ timeoutInput.addEventListener('input', refreshCustomStageAvailability);
 // The restart sub-option only applies when unvisited protection is on.
 protectUnvisitedToggle.addEventListener('change', () => {
   reprotectRestoredField.hidden = !protectUnvisitedToggle.checked;
+  requestSave();
 });
 
 async function loadSettings(): Promise<void> {
   applySettingsToForm(await browser.runtime.sendMessage({ type: 'GET_SETTINGS' }));
 }
 
-async function saveSettings(): Promise<void> {
+function clearStatusTimer(): void {
+  if (statusTimer !== undefined) {
+    clearTimeout(statusTimer);
+    statusTimer = undefined;
+  }
+}
+
+/** Show a transient status message; one timer owns every such message, so a later message replaces (never races) an earlier one. */
+function showStatusMessage(message: string): void {
+  saveStatusEl.textContent = message;
+  clearStatusTimer();
+  statusTimer = setTimeout(() => {
+    saveStatusEl.textContent = '';
+  }, STATUS_MESSAGE_MS);
+}
+
+/**
+ * Save the current form once. Returns false when the stage-order check
+ * blocks the save, so the queue stops instead of spinning on invalid stages;
+ * the next valid change requests a fresh save.
+ */
+async function saveSettings(): Promise<boolean> {
   if (!stageInputsValid()) {
     stageErrorEl.hidden = false;
+    clearStatusTimer();
     saveStatusEl.textContent = msg('statusStageOrder');
 
-    return;
+    return false;
   }
 
   stageErrorEl.hidden = true;
@@ -238,16 +283,48 @@ async function saveSettings(): Promise<void> {
   // SAVE_SETTINGS returns what was actually stored after bounds enforcement.
   // Reflect it back into the form, otherwise "Saved" confirms a value the
   // backend silently clamped and the user never learns their input was capped.
+  // Two exceptions keep the typist steady: never rewrite the field being
+  // edited (its stored value lands when it is left), and never apply a result
+  // a newer change has already overtaken — that change's own save applies
+  // its result instead.
   const stored: Settings = await browser.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings });
 
-  if (stored && Number.isFinite(stored.timeoutMinutes)) {
+  if (stored && Number.isFinite(stored.timeoutMinutes) && !savePending) {
     applySettingsToForm(stored);
   }
 
-  saveStatusEl.textContent = msg('statusSaved');
-  setTimeout(() => {
-    saveStatusEl.textContent = '';
-  }, 2000);
+  showStatusMessage(msg('statusSaved'));
+
+  return true;
+}
+
+/**
+ * Queue a save of the form as it stands when the save runs. While one save
+ * is in flight, further requests collapse into a single follow-up save that
+ * reads the latest form, so quick changes land in order and the last wins.
+ */
+function requestSave(): void {
+  if (saveInFlight) {
+    savePending = true;
+
+    return;
+  }
+
+  saveInFlight = true;
+  void (async () => {
+    try {
+      let saved = true;
+
+      do {
+        savePending = false;
+        saved = await saveSettings();
+      } while (saved && savePending);
+    } catch (cause: unknown) {
+      logFailure('Save settings failed', cause);
+    } finally {
+      saveInFlight = false;
+    }
+  })();
 }
 
 async function loadGraveyard(): Promise<void> {
@@ -314,12 +391,7 @@ async function importDataFromFile(file: File): Promise<void> {
 
     await loadSettings();
     await loadGraveyard();
-    saveStatusEl.textContent = msg('statusImported');
-    setTimeout(() => {
-      if (saveStatusEl.textContent === msg('statusImported')) {
-        saveStatusEl.textContent = '';
-      }
-    }, 2000);
+    showStatusMessage(msg('statusImported'));
   } catch (error) {
     const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
     saveStatusEl.textContent = `${msg('statusImportFailed')}${reason}`;
@@ -328,11 +400,68 @@ async function importDataFromFile(file: File): Promise<void> {
 
 // --- Event handlers ---
 
-btnSave.addEventListener('click', () => {
-  void saveSettings().catch((cause: unknown) => {
-    logFailure('Save settings failed', cause);
+// Checkboxes and dropdowns save as soon as they change. The history sync
+// toggle keeps its permission flow below and requests its save from there.
+const immediateSaveFields: Array<HTMLElement> = [
+  countPerWindowToggle,
+  expireActionSelect,
+  closeEmptyToggle,
+  protectGroupsToggle,
+  reprotectRestoredToggle,
+  faviconToggle,
+  titleToggle,
+  titleBlinkToggle,
+  graveyardRetentionSelect,
+];
+
+for (const field of immediateSaveFields) {
+  field.addEventListener('change', () => {
+    requestSave();
   });
-});
+}
+
+// Typed fields save about half a second after typing pauses, and again when
+// the field is left — leaving shows the stored (possibly capped) value,
+// because the field stops being the active one before that save applies.
+const typedFields: Array<HTMLElement> = [
+  timeoutInput,
+  minTabsInput,
+  ...stageInputs,
+  whitelistArea,
+  graveyardSizeInput,
+];
+
+const typingPauseTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
+
+function cancelTypingPause(field: HTMLElement): void {
+  const pending = typingPauseTimers.get(field);
+
+  if (pending !== undefined) {
+    clearTimeout(pending);
+    typingPauseTimers.delete(field);
+  }
+}
+
+for (const field of typedFields) {
+  field.addEventListener('focus', () => {
+    activeTypedField = field;
+  });
+  field.addEventListener('input', () => {
+    cancelTypingPause(field);
+    typingPauseTimers.set(field, setTimeout(() => {
+      typingPauseTimers.delete(field);
+      requestSave();
+    }, TYPING_PAUSE_MS));
+  });
+  field.addEventListener('focusout', () => {
+    if (activeTypedField === field) {
+      activeTypedField = null;
+    }
+
+    cancelTypingPause(field);
+    requestSave();
+  });
+}
 
 btnClear.addEventListener('click', () => {
   void (async () => {
@@ -389,7 +518,7 @@ historySyncToggle.addEventListener('change', () => {
       }
     }
 
-    await saveSettings();
+    requestSave();
   })().catch((cause: unknown) => {
     logFailure('History sync toggle failed', cause);
   });

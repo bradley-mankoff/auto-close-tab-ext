@@ -6,10 +6,11 @@
  */
 
 import { chromium } from 'playwright';
+import { extensionLaunchOptions, prepareLocalizedExtension } from './extension-launch.mjs';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { writeFileSync, unlinkSync, mkdtempSync } from 'node:fs';
+import { writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const __dirname = import.meta.dirname;
@@ -24,33 +25,41 @@ const CDN_HOST = 'cdn.aging-tabs.test';
 
 // --- Helpers ---
 
-async function launchWithExtension() {
-  context = await chromium.launchPersistentContext('', {
-    headless: false,
-    args: [
-      `--disable-extensions-except=${EXT_PATH}`,
-      `--load-extension=${EXT_PATH}`,
-      '--no-first-run',
-      '--disable-default-apps',
-      // Gives the favicon fixture a non-loopback hostname. The background
-      // refuses to fetch private addresses (SSRF guard), so a 127.0.0.1 icon
-      // could never exercise the cross-origin path.
-      `--host-resolver-rules=MAP ${CDN_HOST} 127.0.0.1`,
-    ],
-    viewport: { width: 1280, height: 800 },
-  });
+// The one shared launch for every scenario: extensionLaunchOptions runs the
+// browser hidden (Playwright Chromium new headless mode) and throws before
+// launch if a launch ever asks for a visible browser, so running these
+// scenarios opens no window and takes no focus on the Mac.
+async function launchExtensionContext(overrides = {}) {
+  const launchedContext = await chromium.launchPersistentContext('', extensionLaunchOptions({
+    extensionPath: EXT_PATH,
+    ...overrides,
+  }));
 
-  const sw = await context.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
-  extId = sw?.url().split('/')[2];
+  const serviceWorker = await launchedContext.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
+  let launchedExtId = serviceWorker?.url().split('/')[2];
 
-  if (!extId) {
-    for (const w of context.serviceWorkers()) {
-      if (w.url().includes('chrome-extension://')) {
-        extId = w.url().split('/')[2];
+  if (!launchedExtId) {
+    for (const worker of launchedContext.serviceWorkers()) {
+      if (worker.url().includes('chrome-extension://')) {
+        launchedExtId = worker.url().split('/')[2];
         break;
       }
     }
   }
+
+  return { context: launchedContext, extId: launchedExtId };
+}
+
+async function launchWithExtension() {
+  const launched = await launchExtensionContext({
+    // Gives the favicon fixture a non-loopback hostname. The background
+    // refuses to fetch private addresses (SSRF guard), so a 127.0.0.1 icon
+    // could never exercise the cross-origin path.
+    extraArgs: [`--host-resolver-rules=MAP ${CDN_HOST} 127.0.0.1`],
+  });
+
+  context = launched.context;
+  extId = launched.extId;
 }
 
 async function openPopup() {
@@ -67,6 +76,25 @@ async function openOptions() {
   await page.waitForTimeout(500);
 
   return page;
+}
+
+/** Typed fields save about half a second after typing pauses; outwait that pause plus the save itself. */
+const TYPING_PAUSE_WAIT_MS = 900;
+
+async function waitPastTypingPause(page) {
+  await page.waitForTimeout(TYPING_PAUSE_WAIT_MS);
+}
+
+/** Leave a typed field, then outwait its typing pause, so its last save lands. */
+async function leaveFieldPastTypingPause(page, selector) {
+  await page.locator(selector).blur();
+  await waitPastTypingPause(page);
+}
+
+/** Restore the default timeout and outwait its autosave, so the next scenario starts clean. */
+async function restoreDefaultTimeout(page) {
+  await page.fill('#timeout', '30');
+  await waitPastTypingPause(page);
 }
 
 /**
@@ -185,8 +213,7 @@ async function ageAndSample(url, predicate, budgetMs = 100_000) {
 async function setTimeoutMinutes(minutes) {
   const options = await openOptions();
   await options.fill('#timeout', String(minutes));
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.close();
 }
 
@@ -238,6 +265,49 @@ scenario('Extension loads without crash', async () => {
   await popup.close();
 });
 
+scenario('Popup header buttons sit level at one size', async () => {
+  const popup = await openPopup();
+
+  try {
+    // Each entry keeps its selector beside its box and midpoint, so a failure
+    // names the button that drifted instead of reporting two bare numbers.
+    const buttons = [];
+
+    for (const selector of ['#btn-stash', '#btn-pause', '#btn-options']) {
+      const box = await popup.locator(selector).boundingBox();
+
+      if (!box) {throw new Error(`No bounding box for ${selector}`);}
+
+      buttons.push({ selector, width: box.width, height: box.height, midpoint: box.y + box.height / 2 });
+    }
+
+    const [stashButton, ...otherButtons] = buttons;
+    const tolerancePx = 1;
+
+    for (const button of otherButtons) {
+      if (Math.abs(button.height - stashButton.height) > tolerancePx) {
+        throw new Error(`Header buttons have different heights: ${stashButton.selector} is ${stashButton.height}px, ${button.selector} is ${button.height}px`);
+      }
+
+      if (Math.abs(button.width - stashButton.width) > tolerancePx) {
+        throw new Error(`Header buttons have different widths: ${stashButton.selector} is ${stashButton.width}px, ${button.selector} is ${button.width}px`);
+      }
+
+      if (Math.abs(button.midpoint - stashButton.midpoint) > tolerancePx) {
+        throw new Error(`Header buttons sit on different midpoints: ${stashButton.selector} is ${stashButton.midpoint}px, ${button.selector} is ${button.midpoint}px`);
+      }
+    }
+
+    for (const button of buttons) {
+      if (Math.abs(button.width - button.height) > tolerancePx) {
+        throw new Error(`Header button ${button.selector} is not square: ${button.width}px wide, ${button.height}px tall`);
+      }
+    }
+  } finally {
+    await popup.close();
+  }
+});
+
 // Scenario 2 (tab aging + close) requires 100+ seconds and depends on alarm timing.
 // Verified manually. Skipped in automated runs to keep suite fast.
 // To test manually: set timeout to 1 min, open a tab, switch away, wait 90s.
@@ -281,16 +351,102 @@ scenario('Restricted URLs survive past timeout', async () => {
 scenario('Settings save and apply', async () => {
   const options = await openOptions();
   await options.fill('#timeout', '42');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
   const value = await options.inputValue('#timeout');
 
   if (value !== '42') {throw new Error(`Expected "42", got "${value}"`);}
 
-  await options.fill('#timeout', '30');
-  await options.click('#btn-save');
+  await restoreDefaultTimeout(options);
+  await options.close();
+});
+
+scenario('Settings page has no save button but keeps the save status line', async () => {
+  const options = await openOptions();
+
+  if (await options.locator('#btn-save').count() !== 0) {
+    throw new Error('Save button should be gone from the settings page');
+  }
+
+  if (await options.locator('#save-status').count() !== 1) {
+    throw new Error('Save status line should remain on the settings page');
+  }
+
+  await options.close();
+});
+
+scenario('Checkbox and dropdown save by themselves', async () => {
+  const options = await openOptions();
+  await options.check('#countTabsPerWindow');
+  await options.selectOption('#expireAction', 'discard');
+  await options.waitForTimeout(500);
+
+  const status = await options.textContent('#save-status');
+
+  if (status?.trim() !== 'Saved') {
+    throw new Error(`Expected a "Saved" message after changing controls, got "${status}"`);
+  }
+
+  await options.reload();
+  await options.waitForTimeout(500);
+
+  if (!(await options.isChecked('#countTabsPerWindow'))) {
+    throw new Error('Ticked checkbox was not kept after reload without pressing anything');
+  }
+
+  const expireAction = await options.inputValue('#expireAction');
+
+  if (expireAction !== 'discard') {
+    throw new Error(`Dropdown choice was not kept after reload, got "${expireAction}"`);
+  }
+
+  // Restore defaults.
+  await options.uncheck('#countTabsPerWindow');
+  await options.selectOption('#expireAction', 'close');
+  await options.waitForTimeout(800);
+  await options.close();
+});
+
+scenario('Typed timeout saves after a pause without rewriting the field', async () => {
+  const options = await openOptions();
+  await options.fill('#timeout', '');
+  // The leading zero is the tell: the stored value is 4, so an autosave that
+  // rewrote the field (and its cursor) mid-typing would turn "04" into "4".
+  await options.keyboard.type('04');
+  // Past the typing pause the autosave fires while the field is still focused;
+  // it must not rewrite the text out from under the typist.
+  await waitPastTypingPause(options);
+
+  const midValue = await options.inputValue('#timeout');
+
+  if (midValue !== '04') {
+    throw new Error(`Autosave rewrote the field mid-typing: expected "04", got "${midValue}"`);
+  }
+
+  await options.keyboard.type('2');
+  await waitPastTypingPause(options);
+  await options.reload();
+  await options.waitForTimeout(500);
+  const value = await options.inputValue('#timeout');
+
+  if (value !== '42') {throw new Error(`Expected typed timeout "42" after reload, got "${value}"`);}
+
+  await restoreDefaultTimeout(options);
+  await options.close();
+});
+
+scenario('Out-of-range typed value shows the capped value when the field is left', async () => {
+  const options = await openOptions();
+  await options.fill('#timeout', '99999');
+  await leaveFieldPastTypingPause(options, '#timeout');
+  const value = await options.inputValue('#timeout');
+
+  if (value !== '43200') {
+    throw new Error(`Expected capped timeout "43200" after leaving the field, got "${value}"`);
+  }
+
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -426,8 +582,7 @@ scenario('Export/Import round-trip', async () => {
   // Save settings with timeout=77
   const options1 = await openOptions();
   await options1.fill('#timeout', '77');
-  await options1.click('#btn-save');
-  await options1.waitForTimeout(500);
+  await waitPastTypingPause(options1);
 
   // Click export and intercept the download
   const [download] = await Promise.all([
@@ -444,8 +599,7 @@ scenario('Export/Import round-trip', async () => {
     } catch { /* ignore */ }
   });
   await options1.fill('#timeout', '5');
-  await options1.click('#btn-save');
-  await options1.waitForTimeout(300);
+  await waitPastTypingPause(options1);
 
   // Import the previously exported file
   const fileInput = options1.locator('#btn-import');
@@ -460,8 +614,7 @@ scenario('Export/Import round-trip', async () => {
   if (value !== '77') {throw new Error(`Expected timeout "77" after import, got "${value}"`);}
 
   // Cleanup: restore default
-  await options1.fill('#timeout', '30');
-  await options1.click('#btn-save');
+  await restoreDefaultTimeout(options1);
   await options1.close();
 });
 
@@ -773,8 +926,12 @@ scenario('Title blink works without the title prefix', async () => {
   try {
     const { sameOriginPage } = await startFaviconFixture();
     // Prefix off, blink ON — the previously-dead combination. faviconDimming on
-    // gives us a reliable progress signal.
-    await setSettings({ timeoutMinutes: 2, minTabCount: 0, faviconDimming: true, titlePrefix: false, titleBlink: true });
+    // gives us a reliable progress signal. The timeout is one minute (not
+    // two) so stage 3 arrives at about 36s, before the 60s OS idle detector
+    // can engage and an idle-to-active shift push the tab's age back: in a
+    // hidden browser, synthetic jiggle does not reset the OS idle timer the
+    // way a person at the machine does.
+    await setSettings({ timeoutMinutes: 1, minTabCount: 0, faviconDimming: true, titlePrefix: false, titleBlink: true });
 
     const page = await context.newPage();
     await page.goto(sameOriginPage);
@@ -785,9 +942,10 @@ scenario('Title blink works without the title prefix', async () => {
     // Phase 1 — confirm the tab actually aged to a blinking stage (>=3), using
     // the extension's own stage as the signal. Separates "did not age" (an
     // environment/idle stall) from "aged but did not blink" (the real thing).
-    // Inject real input each poll: with no user activity the OS goes idle after
-    // 60s and idle compensation shifts the timer forward, stalling aging in an
-    // automated run. A moving cursor keeps the session active.
+    // Inject input each poll anyway: with no user activity the OS goes idle
+    // after 60s and idle compensation shifts the timer forward when activity
+    // resumes, stalling aging in an automated run. The one-minute timeout
+    // above keeps this scenario ahead of that shift.
     let maxStage = 0;
     let jiggle = 0;
     const ageDeadline = Date.now() + 140_000;
@@ -855,8 +1013,7 @@ scenario('Custom stage timings round-trip', async () => {
   await options.fill('#stage2', '5');
   await options.fill('#stage3', '10');
   await options.fill('#stage4', '12');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
 
@@ -872,22 +1029,52 @@ scenario('Custom stage timings round-trip', async () => {
     throw new Error('Custom stage toggle did not persist');
   }
 
-  // Out-of-order values must be refused, not silently reordered or clamped.
+  // Out-of-order values must be refused, not silently reordered or clamped:
+  // the stage-order error shows, nothing is saved, and the next valid change
+  // saves everything typed in the meantime (here a timeout of 45).
   await options.fill('#stage3', '2');
-  await options.click('#btn-save');
+  await options.locator('#stage3').blur();
   await options.waitForTimeout(400);
+
+  if (!(await options.isVisible('#stage-error'))) {
+    throw new Error('Stage-order error should show while custom minutes are out of order');
+  }
+
+  await options.fill('#timeout', '45');
+  await leaveFieldPastTypingPause(options, '#timeout');
+
+  if (!(await options.isVisible('#stage-error'))) {
+    throw new Error('Stage-order error should stay while custom minutes are out of order');
+  }
+
+  // Nothing may be stored while the stages are out of order — read the stored
+  // settings back from this page, without reloading it, so the valid save
+  // below cannot mask a save that slipped through here.
+  const storedWhileInvalid = await options.evaluate(async () =>
+    browser.runtime.sendMessage({ type: 'GET_SETTINGS' }));
+
+  if (storedWhileInvalid?.stageThresholdMinutes?.[2] !== 10) {
+    throw new Error(`Stage 3 should still be stored as 10 while out of order, got ${storedWhileInvalid?.stageThresholdMinutes?.[2]}`);
+  }
+
+  if (storedWhileInvalid?.timeoutMinutes === 45) {
+    throw new Error('Timeout 45 should not have been stored while the stages are out of order');
+  }
+
+  await options.fill('#stage3', '10');
+  await leaveFieldPastTypingPause(options, '#stage3');
   await options.reload();
   await options.waitForTimeout(500);
-  const afterBad = await options.inputValue('#stage3');
+  const afterFixTimeout = await options.inputValue('#timeout');
+  const afterFixStage = await options.inputValue('#stage3');
 
-  if (afterBad !== '10') {
-    throw new Error(`Descending value should have been rejected, stage3 is now "${afterBad}"`);
+  if (afterFixStage !== '10' || afterFixTimeout !== '45') {
+    throw new Error(`Valid fix should have saved everything, got timeout "${afterFixTimeout}" and stage3 "${afterFixStage}"`);
   }
 
   // Back to defaults for the scenarios that follow.
   await options.uncheck('#customStages');
-  await options.click('#btn-save');
-  await options.waitForTimeout(400);
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -903,15 +1090,17 @@ scenario('Unvisited tab is protected until first opened', async () => {
   try {
     await setSettings({ timeoutMinutes: 1, minTabCount: 0, protectUnvisited: true, reprotectRestoredTabs: false, faviconDimming: true, titlePrefix: false, titleBlink: false });
 
-    // A launcher page with a link; ctrl-click opens the target in a BACKGROUND
-    // tab (never activated) — the genuine "unvisited" path.
+    // A launcher page with a link; ControlOrMeta-click (Cmd on macOS, Ctrl
+    // elsewhere) opens the target in a BACKGROUND tab (never activated) —
+    // the genuine "unvisited" path. A plain Control-click opens nothing on
+    // macOS Chromium, hidden or shown.
     const launcher = await context.newPage();
     await launcher.setContent('<a id="lnk" href="https://example.com/">open</a>');
     await launcher.bringToFront();
 
     const before = new Set(Object.keys(await states()).map(Number));
     const opened = context.waitForEvent('page');
-    await launcher.click('#lnk', { modifiers: ['Control'] });
+    await launcher.click('#lnk', { modifiers: ['ControlOrMeta'] });
     const bgPage = await opened;
     await bgPage.waitForLoadState('domcontentloaded').catch(() => {});
 
@@ -965,35 +1154,22 @@ scenario('Unvisited tab is protected until first opened', async () => {
 });
 
 scenario('Russian locale', async () => {
-  // Launch a separate context with Russian locale
+  // Launch a separate context with Russian locale. Hidden Chromium on macOS
+  // picks the extension catalog from the system UI locale and ignores
+  // --lang for it, so launch a prepared copy whose only catalog is ru and
+  // whose default_locale names it (see prepareLocalizedExtension).
   let ruContext;
+  const ruExtPath = prepareLocalizedExtension(EXT_PATH, 'ru');
 
   try {
-    ruContext = await chromium.launchPersistentContext('', {
-      headless: false,
-      args: [
-        `--disable-extensions-except=${EXT_PATH}`,
-        `--load-extension=${EXT_PATH}`,
-        '--no-first-run',
-        '--disable-default-apps',
-        '--lang=ru',
-      ],
+    const launched = await launchExtensionContext({
+      extensionPath: ruExtPath,
       locale: 'ru-RU',
-      viewport: { width: 1280, height: 800 },
+      extraArgs: ['--lang=ru'],
     });
 
-    // Get extension ID from service worker
-    const sw = await ruContext.waitForEvent('serviceworker', { timeout: 10_000 }).catch(() => null);
-    let ruExtId = sw?.url().split('/')[2];
-
-    if (!ruExtId) {
-      for (const w of ruContext.serviceWorkers()) {
-        if (w.url().includes('chrome-extension://')) {
-          ruExtId = w.url().split('/')[2];
-          break;
-        }
-      }
-    }
+    ruContext = launched.context;
+    const ruExtId = launched.extId;
 
     if (!ruExtId) {throw new Error('Could not get extension ID in Russian locale context');}
 
@@ -1020,6 +1196,8 @@ scenario('Russian locale', async () => {
     await popup.close();
   } finally {
     if (ruContext) {await ruContext.close();}
+
+    rmSync(ruExtPath, { recursive: true, force: true });
   }
 });
 
@@ -1103,8 +1281,7 @@ scenario('Settings bounds enforcement', async () => {
   // The form must show what was actually stored, not what was typed —
   // "Saved" previously confirmed a value the backend had clamped away.
   await options.fill('#timeout', '99999');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await leaveFieldPastTypingPause(options, '#timeout');
   const valueReflected = await options.inputValue('#timeout');
 
   if (valueReflected !== '43200') {throw new Error(`Expected form to reflect clamped "43200", got "${valueReflected}"`);}
@@ -1126,8 +1303,7 @@ scenario('Malformed import rejected', async () => {
 
   // Set timeout to 55 first
   await options.fill('#timeout', '55');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
 
   // Create temp file with invalid JSON
   const tmpDir = mkdtempSync(resolve(tmpdir(), 'aging-tabs-test-'));
@@ -1152,8 +1328,7 @@ scenario('Malformed import rejected', async () => {
   // Cleanup
   try { unlinkSync(tmpFile); } catch { /* ignore */ }
 
-  await options.fill('#timeout', '30');
-  await options.click('#btn-save');
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -1162,8 +1337,7 @@ scenario('Whitelist persistence', async () => {
 
   // Add a domain to whitelist
   await options.fill('#whitelist', 'test-domain.example');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
 
   // Reload and verify
   await options.reload();
@@ -1176,8 +1350,7 @@ scenario('Whitelist persistence', async () => {
 
   // Clear whitelist, save, reload, verify empty
   await options.fill('#whitelist', '');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
   const clearedValue = await options.inputValue('#whitelist');

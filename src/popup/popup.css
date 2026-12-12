@@ -121,13 +121,24 @@ body {
   color: var(--text-heading);
 }
 
+/* One fixed square box for every header button, with the glyph centred
+   inside it by flexbox and a line height of one. Centring comes from the
+   button's own box, not from each glyph's font metrics, so the three
+   buttons line up even where Safari draws the pause symbol as an emoji. */
 .btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
   background: none;
   border: none;
   color: var(--text-muted);
   font-size: 18px;
+  line-height: 1;
   cursor: pointer;
-  padding: 4px;
+  padding: 0;
   border-radius: 4px;
 }
 
