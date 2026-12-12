@@ -64,7 +64,6 @@
   "graveyardCount": { "message": "$count$ tab$plural$ in graveyard", "placeholders": { "count": { "content": "$1" }, "plural": { "content": "$2" } } },
   "btnExport": { "message": "Export" },
   "btnImport": { "message": "Import" },
-  "btnSave": { "message": "Save settings" },
   "statusSaved": { "message": "Saved" },
   "statusImported": { "message": "Imported" },
   "statusImportFailed": { "message": "Import failed" },

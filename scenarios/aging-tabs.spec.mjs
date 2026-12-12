@@ -78,6 +78,25 @@ async function openOptions() {
   return page;
 }
 
+/** Typed fields save about half a second after typing pauses; outwait that pause plus the save itself. */
+const TYPING_PAUSE_WAIT_MS = 900;
+
+async function waitPastTypingPause(page) {
+  await page.waitForTimeout(TYPING_PAUSE_WAIT_MS);
+}
+
+/** Leave a typed field, then outwait its typing pause, so its last save lands. */
+async function leaveFieldPastTypingPause(page, selector) {
+  await page.locator(selector).blur();
+  await waitPastTypingPause(page);
+}
+
+/** Restore the default timeout and outwait its autosave, so the next scenario starts clean. */
+async function restoreDefaultTimeout(page) {
+  await page.fill('#timeout', '30');
+  await waitPastTypingPause(page);
+}
+
 /**
  * Two throwaway origins: one serves the page, the other its favicon with no
  * Access-Control-Allow-Origin header — the shape of a CDN-hosted icon, which is
@@ -194,8 +213,7 @@ async function ageAndSample(url, predicate, budgetMs = 100_000) {
 async function setTimeoutMinutes(minutes) {
   const options = await openOptions();
   await options.fill('#timeout', String(minutes));
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.close();
 }
 
@@ -333,16 +351,102 @@ scenario('Restricted URLs survive past timeout', async () => {
 scenario('Settings save and apply', async () => {
   const options = await openOptions();
   await options.fill('#timeout', '42');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
   const value = await options.inputValue('#timeout');
 
   if (value !== '42') {throw new Error(`Expected "42", got "${value}"`);}
 
-  await options.fill('#timeout', '30');
-  await options.click('#btn-save');
+  await restoreDefaultTimeout(options);
+  await options.close();
+});
+
+scenario('Settings page has no save button but keeps the save status line', async () => {
+  const options = await openOptions();
+
+  if (await options.locator('#btn-save').count() !== 0) {
+    throw new Error('Save button should be gone from the settings page');
+  }
+
+  if (await options.locator('#save-status').count() !== 1) {
+    throw new Error('Save status line should remain on the settings page');
+  }
+
+  await options.close();
+});
+
+scenario('Checkbox and dropdown save by themselves', async () => {
+  const options = await openOptions();
+  await options.check('#countTabsPerWindow');
+  await options.selectOption('#expireAction', 'discard');
+  await options.waitForTimeout(500);
+
+  const status = await options.textContent('#save-status');
+
+  if (status?.trim() !== 'Saved') {
+    throw new Error(`Expected a "Saved" message after changing controls, got "${status}"`);
+  }
+
+  await options.reload();
+  await options.waitForTimeout(500);
+
+  if (!(await options.isChecked('#countTabsPerWindow'))) {
+    throw new Error('Ticked checkbox was not kept after reload without pressing anything');
+  }
+
+  const expireAction = await options.inputValue('#expireAction');
+
+  if (expireAction !== 'discard') {
+    throw new Error(`Dropdown choice was not kept after reload, got "${expireAction}"`);
+  }
+
+  // Restore defaults.
+  await options.uncheck('#countTabsPerWindow');
+  await options.selectOption('#expireAction', 'close');
+  await options.waitForTimeout(800);
+  await options.close();
+});
+
+scenario('Typed timeout saves after a pause without rewriting the field', async () => {
+  const options = await openOptions();
+  await options.fill('#timeout', '');
+  // The leading zero is the tell: the stored value is 4, so an autosave that
+  // rewrote the field (and its cursor) mid-typing would turn "04" into "4".
+  await options.keyboard.type('04');
+  // Past the typing pause the autosave fires while the field is still focused;
+  // it must not rewrite the text out from under the typist.
+  await waitPastTypingPause(options);
+
+  const midValue = await options.inputValue('#timeout');
+
+  if (midValue !== '04') {
+    throw new Error(`Autosave rewrote the field mid-typing: expected "04", got "${midValue}"`);
+  }
+
+  await options.keyboard.type('2');
+  await waitPastTypingPause(options);
+  await options.reload();
+  await options.waitForTimeout(500);
+  const value = await options.inputValue('#timeout');
+
+  if (value !== '42') {throw new Error(`Expected typed timeout "42" after reload, got "${value}"`);}
+
+  await restoreDefaultTimeout(options);
+  await options.close();
+});
+
+scenario('Out-of-range typed value shows the capped value when the field is left', async () => {
+  const options = await openOptions();
+  await options.fill('#timeout', '99999');
+  await leaveFieldPastTypingPause(options, '#timeout');
+  const value = await options.inputValue('#timeout');
+
+  if (value !== '43200') {
+    throw new Error(`Expected capped timeout "43200" after leaving the field, got "${value}"`);
+  }
+
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -478,8 +582,7 @@ scenario('Export/Import round-trip', async () => {
   // Save settings with timeout=77
   const options1 = await openOptions();
   await options1.fill('#timeout', '77');
-  await options1.click('#btn-save');
-  await options1.waitForTimeout(500);
+  await waitPastTypingPause(options1);
 
   // Click export and intercept the download
   const [download] = await Promise.all([
@@ -496,8 +599,7 @@ scenario('Export/Import round-trip', async () => {
     } catch { /* ignore */ }
   });
   await options1.fill('#timeout', '5');
-  await options1.click('#btn-save');
-  await options1.waitForTimeout(300);
+  await waitPastTypingPause(options1);
 
   // Import the previously exported file
   const fileInput = options1.locator('#btn-import');
@@ -512,8 +614,7 @@ scenario('Export/Import round-trip', async () => {
   if (value !== '77') {throw new Error(`Expected timeout "77" after import, got "${value}"`);}
 
   // Cleanup: restore default
-  await options1.fill('#timeout', '30');
-  await options1.click('#btn-save');
+  await restoreDefaultTimeout(options1);
   await options1.close();
 });
 
@@ -912,8 +1013,7 @@ scenario('Custom stage timings round-trip', async () => {
   await options.fill('#stage2', '5');
   await options.fill('#stage3', '10');
   await options.fill('#stage4', '12');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
 
@@ -929,22 +1029,52 @@ scenario('Custom stage timings round-trip', async () => {
     throw new Error('Custom stage toggle did not persist');
   }
 
-  // Out-of-order values must be refused, not silently reordered or clamped.
+  // Out-of-order values must be refused, not silently reordered or clamped:
+  // the stage-order error shows, nothing is saved, and the next valid change
+  // saves everything typed in the meantime (here a timeout of 45).
   await options.fill('#stage3', '2');
-  await options.click('#btn-save');
+  await options.locator('#stage3').blur();
   await options.waitForTimeout(400);
+
+  if (!(await options.isVisible('#stage-error'))) {
+    throw new Error('Stage-order error should show while custom minutes are out of order');
+  }
+
+  await options.fill('#timeout', '45');
+  await leaveFieldPastTypingPause(options, '#timeout');
+
+  if (!(await options.isVisible('#stage-error'))) {
+    throw new Error('Stage-order error should stay while custom minutes are out of order');
+  }
+
+  // Nothing may be stored while the stages are out of order — read the stored
+  // settings back from this page, without reloading it, so the valid save
+  // below cannot mask a save that slipped through here.
+  const storedWhileInvalid = await options.evaluate(async () =>
+    browser.runtime.sendMessage({ type: 'GET_SETTINGS' }));
+
+  if (storedWhileInvalid?.stageThresholdMinutes?.[2] !== 10) {
+    throw new Error(`Stage 3 should still be stored as 10 while out of order, got ${storedWhileInvalid?.stageThresholdMinutes?.[2]}`);
+  }
+
+  if (storedWhileInvalid?.timeoutMinutes === 45) {
+    throw new Error('Timeout 45 should not have been stored while the stages are out of order');
+  }
+
+  await options.fill('#stage3', '10');
+  await leaveFieldPastTypingPause(options, '#stage3');
   await options.reload();
   await options.waitForTimeout(500);
-  const afterBad = await options.inputValue('#stage3');
+  const afterFixTimeout = await options.inputValue('#timeout');
+  const afterFixStage = await options.inputValue('#stage3');
 
-  if (afterBad !== '10') {
-    throw new Error(`Descending value should have been rejected, stage3 is now "${afterBad}"`);
+  if (afterFixStage !== '10' || afterFixTimeout !== '45') {
+    throw new Error(`Valid fix should have saved everything, got timeout "${afterFixTimeout}" and stage3 "${afterFixStage}"`);
   }
 
   // Back to defaults for the scenarios that follow.
   await options.uncheck('#customStages');
-  await options.click('#btn-save');
-  await options.waitForTimeout(400);
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -1151,8 +1281,7 @@ scenario('Settings bounds enforcement', async () => {
   // The form must show what was actually stored, not what was typed —
   // "Saved" previously confirmed a value the backend had clamped away.
   await options.fill('#timeout', '99999');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await leaveFieldPastTypingPause(options, '#timeout');
   const valueReflected = await options.inputValue('#timeout');
 
   if (valueReflected !== '43200') {throw new Error(`Expected form to reflect clamped "43200", got "${valueReflected}"`);}
@@ -1174,8 +1303,7 @@ scenario('Malformed import rejected', async () => {
 
   // Set timeout to 55 first
   await options.fill('#timeout', '55');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
 
   // Create temp file with invalid JSON
   const tmpDir = mkdtempSync(resolve(tmpdir(), 'aging-tabs-test-'));
@@ -1200,8 +1328,7 @@ scenario('Malformed import rejected', async () => {
   // Cleanup
   try { unlinkSync(tmpFile); } catch { /* ignore */ }
 
-  await options.fill('#timeout', '30');
-  await options.click('#btn-save');
+  await restoreDefaultTimeout(options);
   await options.close();
 });
 
@@ -1210,8 +1337,7 @@ scenario('Whitelist persistence', async () => {
 
   // Add a domain to whitelist
   await options.fill('#whitelist', 'test-domain.example');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
 
   // Reload and verify
   await options.reload();
@@ -1224,8 +1350,7 @@ scenario('Whitelist persistence', async () => {
 
   // Clear whitelist, save, reload, verify empty
   await options.fill('#whitelist', '');
-  await options.click('#btn-save');
-  await options.waitForTimeout(500);
+  await waitPastTypingPause(options);
   await options.reload();
   await options.waitForTimeout(500);
   const clearedValue = await options.inputValue('#whitelist');
