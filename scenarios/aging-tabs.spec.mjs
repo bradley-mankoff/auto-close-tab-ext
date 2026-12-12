@@ -247,6 +247,49 @@ scenario('Extension loads without crash', async () => {
   await popup.close();
 });
 
+scenario('Popup header buttons sit level at one size', async () => {
+  const popup = await openPopup();
+
+  try {
+    // Each entry keeps its selector beside its box and midpoint, so a failure
+    // names the button that drifted instead of reporting two bare numbers.
+    const buttons = [];
+
+    for (const selector of ['#btn-stash', '#btn-pause', '#btn-options']) {
+      const box = await popup.locator(selector).boundingBox();
+
+      if (!box) {throw new Error(`No bounding box for ${selector}`);}
+
+      buttons.push({ selector, width: box.width, height: box.height, midpoint: box.y + box.height / 2 });
+    }
+
+    const [stashButton, ...otherButtons] = buttons;
+    const tolerancePx = 1;
+
+    for (const button of otherButtons) {
+      if (Math.abs(button.height - stashButton.height) > tolerancePx) {
+        throw new Error(`Header buttons have different heights: ${stashButton.selector} is ${stashButton.height}px, ${button.selector} is ${button.height}px`);
+      }
+
+      if (Math.abs(button.width - stashButton.width) > tolerancePx) {
+        throw new Error(`Header buttons have different widths: ${stashButton.selector} is ${stashButton.width}px, ${button.selector} is ${button.width}px`);
+      }
+
+      if (Math.abs(button.midpoint - stashButton.midpoint) > tolerancePx) {
+        throw new Error(`Header buttons sit on different midpoints: ${stashButton.selector} is ${stashButton.midpoint}px, ${button.selector} is ${button.midpoint}px`);
+      }
+    }
+
+    for (const button of buttons) {
+      if (Math.abs(button.width - button.height) > tolerancePx) {
+        throw new Error(`Header button ${button.selector} is not square: ${button.width}px wide, ${button.height}px tall`);
+      }
+    }
+  } finally {
+    await popup.close();
+  }
+});
+
 // Scenario 2 (tab aging + close) requires 100+ seconds and depends on alarm timing.
 // Verified manually. Skipped in automated runs to keep suite fast.
 // To test manually: set timeout to 1 min, open a tab, switch away, wait 90s.
